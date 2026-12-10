@@ -29,7 +29,7 @@ index 5d15a1b..50a9049 100644
      ]
  )
 diff --git a/Sources/WireGuardKit/WireGuardAdapter.swift b/Sources/WireGuardKit/WireGuardAdapter.swift
-index f7be19b..dba13ef 100644
+index f7be19b..81be429 100644
 --- a/Sources/WireGuardKit/WireGuardAdapter.swift
 +++ b/Sources/WireGuardKit/WireGuardAdapter.swift
 @@ -36,6 +36,43 @@ private enum State {
@@ -92,7 +92,7 @@ index f7be19b..dba13ef 100644
          }
      }
  
-@@ -209,6 +252,118 @@ public class WireGuardAdapter {
+@@ -209,6 +252,128 @@ public class WireGuardAdapter {
          }
      }
  
@@ -115,6 +115,8 @@ index f7be19b..dba13ef 100644
 +                return
 +            }
 +
++            var didApplyNetworkSettings = false
++
 +            do {
 +                let settingsGenerator = try self.makeSettingsGenerator(
 +                    with: tunnelConfiguration
@@ -122,6 +124,7 @@ index f7be19b..dba13ef 100644
 +                try self.setNetworkSettings(
 +                    settingsGenerator.generateNetworkSettings()
 +                )
++                didApplyNetworkSettings = true
 +
 +                let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
 +                self.logEndpointResolutionResults(resolutionResults)
@@ -201,9 +204,16 @@ index f7be19b..dba13ef 100644
 +                )
 +                completionHandler(nil)
 +            } catch let error as WireGuardAdapterError {
++                if didApplyNetworkSettings {
++                    self.clearNetworkSettings()
++                }
 +                completionHandler(error)
 +            } catch {
-+                fatalError()
++                if didApplyNetworkSettings {
++                    self.clearNetworkSettings()
++                }
++                self.logHandler(.error, "Unexpected error starting relay tunnel: \(error.localizedDescription)")
++                completionHandler(.startWireGuardBackend(-1))
 +            }
 +        }
 +    }
@@ -211,7 +221,7 @@ index f7be19b..dba13ef 100644
      /// Stop the tunnel.
      /// - Parameter completionHandler: completion handler.
      public func stop(completionHandler: @escaping (WireGuardAdapterError?) -> Void) {
-@@ -217,6 +372,10 @@ public class WireGuardAdapter {
+@@ -217,6 +382,10 @@ public class WireGuardAdapter {
              case .started(let handle, _):
                  wgTurnOff(handle)
  
@@ -222,7 +232,7 @@ index f7be19b..dba13ef 100644
              case .temporaryShutdown:
                  break
  
-@@ -269,6 +428,19 @@ public class WireGuardAdapter {
+@@ -269,6 +438,19 @@ public class WireGuardAdapter {
  
                      self.state = .started(handle, settingsGenerator)
  
@@ -242,7 +252,56 @@ index f7be19b..dba13ef 100644
                  case .temporaryShutdown:
                      self.state = .temporaryShutdown(settingsGenerator)
  
-@@ -420,6 +592,8 @@ public class WireGuardAdapter {
+@@ -278,9 +460,16 @@ public class WireGuardAdapter {
+ 
+                 completionHandler(nil)
+             } catch let error as WireGuardAdapterError {
++                if didApplyNetworkSettings {
++                    self.clearNetworkSettings()
++                }
+                 completionHandler(error)
+             } catch {
+-                fatalError()
++                if didApplyNetworkSettings {
++                    self.clearNetworkSettings()
++                }
++                self.logHandler(.error, "Unexpected error starting relay tunnel: \(error.localizedDescription)")
++                completionHandler(.startWireGuardBackend(-1))
+             }
+         }
+     }
+@@ -337,6 +526,30 @@ public class WireGuardAdapter {
+         }
+     }
+ 
++    private func clearNetworkSettings() {
++        guard let packetTunnelProvider = self.packetTunnelProvider else { return }
++        var systemError: Error?
++        let condition = NSCondition()
++
++        condition.lock()
++        defer { condition.unlock() }
++
++        packetTunnelProvider.setTunnelNetworkSettings(nil) { error in
++            systemError = error
++            condition.signal()
++        }
++
++        let setTunnelNetworkSettingsTimeout: TimeInterval = 5 // seconds
++
++        if condition.wait(until: Date().addingTimeInterval(setTunnelNetworkSettingsTimeout)) {
++            if let systemError = systemError {
++                self.logHandler(.error, "Failed to clear tunnel network settings: \(systemError.localizedDescription)")
++            }
++        } else {
++            self.logHandler(.error, "Clearing tunnel network settings timed out after 5 seconds")
++        }
++    }
++
+     /// Resolve peers of the given tunnel configuration.
+     /// - Parameter tunnelConfiguration: tunnel configuration.
+     /// - Throws: an error of type `WireGuardAdapterError`.
+@@ -420,6 +633,8 @@ public class WireGuardAdapter {
          if case .started(let handle, _) = self.state {
              wgBumpSockets(handle)
          }
@@ -251,7 +310,7 @@ index f7be19b..dba13ef 100644
          #elseif os(iOS)
          switch self.state {
          case .started(let handle, let settingsGenerator):
-@@ -456,6 +630,11 @@ public class WireGuardAdapter {
+@@ -456,6 +671,11 @@ public class WireGuardAdapter {
                  self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
              }
  
@@ -263,11 +322,6 @@ index f7be19b..dba13ef 100644
          case .stopped:
              // no-op
              break
-@@ -485,3 +664,4 @@ private extension Network.NWPath.Status {
-         }
-     }
- }
-+
 diff --git a/Sources/WireGuardKitC/WireGuardKitC.h b/Sources/WireGuardKitC/WireGuardKitC.h
 index 54e4783..53b48cd 100644
 --- a/Sources/WireGuardKitC/WireGuardKitC.h
@@ -280,12 +334,110 @@ index 54e4783..53b48cd 100644
  
  /* From <sys/kern_control.h> */
  #define CTLIOCGINFO 0xc0644e03UL
+diff --git a/Sources/WireGuardKitGo/api-apple.go b/Sources/WireGuardKitGo/api-apple.go
+index 5d24982..e173d26 100644
+--- a/Sources/WireGuardKitGo/api-apple.go
++++ b/Sources/WireGuardKitGo/api-apple.go
+@@ -21,6 +21,7 @@ import (
+ 	"runtime"
+ 	"runtime/debug"
+ 	"strings"
++	"sync"
+ 	"time"
+ 	"unsafe"
+ 
+@@ -56,7 +57,10 @@ type tunnelHandle struct {
+ 	*device.Logger
+ }
+ 
+-var tunnelHandles = make(map[int32]tunnelHandle)
++var (
++	tunnelHandlesMu sync.Mutex
++	tunnelHandles   = make(map[int32]tunnelHandle)
++)
+ 
+ func init() {
+ 	signals := make(chan os.Signal)
+@@ -119,6 +123,7 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
+ 	dev.Up()
+ 	logger.Verbosef("Device started")
+ 
++	tunnelHandlesMu.Lock()
+ 	var i int32
+ 	for i = 0; i < math.MaxInt32; i++ {
+ 		if _, exists := tunnelHandles[i]; !exists {
+@@ -126,26 +131,34 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
+ 		}
+ 	}
+ 	if i == math.MaxInt32 {
++		tunnelHandlesMu.Unlock()
+ 		unix.Close(dupTunFd)
+ 		return -1
+ 	}
+ 	tunnelHandles[i] = tunnelHandle{dev, logger}
++	tunnelHandlesMu.Unlock()
+ 	return i
+ }
+ 
+ //export wgTurnOff
+ func wgTurnOff(tunnelHandle int32) {
++	tunnelHandlesMu.Lock()
+ 	dev, ok := tunnelHandles[tunnelHandle]
++	if ok {
++		delete(tunnelHandles, tunnelHandle)
++	}
++	tunnelHandlesMu.Unlock()
+ 	if !ok {
+ 		return
+ 	}
+-	delete(tunnelHandles, tunnelHandle)
+ 	dev.Close()
+ }
+ 
+ //export wgSetConfig
+ func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
++	tunnelHandlesMu.Lock()
+ 	dev, ok := tunnelHandles[tunnelHandle]
++	tunnelHandlesMu.Unlock()
+ 	if !ok {
+ 		return 0
+ 	}
+@@ -162,7 +175,9 @@ func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
+ 
+ //export wgGetConfig
+ func wgGetConfig(tunnelHandle int32) *C.char {
++	tunnelHandlesMu.Lock()
+ 	device, ok := tunnelHandles[tunnelHandle]
++	tunnelHandlesMu.Unlock()
+ 	if !ok {
+ 		return nil
+ 	}
+@@ -175,7 +190,9 @@ func wgGetConfig(tunnelHandle int32) *C.char {
+ 
+ //export wgBumpSockets
+ func wgBumpSockets(tunnelHandle int32) {
++	tunnelHandlesMu.Lock()
+ 	dev, ok := tunnelHandles[tunnelHandle]
++	tunnelHandlesMu.Unlock()
+ 	if !ok {
+ 		return
+ 	}
+@@ -195,7 +212,9 @@ func wgBumpSockets(tunnelHandle int32) {
+ 
+ //export wgDisableSomeRoamingForBrokenMobileSemantics
+ func wgDisableSomeRoamingForBrokenMobileSemantics(tunnelHandle int32) {
++	tunnelHandlesMu.Lock()
+ 	dev, ok := tunnelHandles[tunnelHandle]
++	tunnelHandlesMu.Unlock()
+ 	if !ok {
+ 		return
+ 	}
 diff --git a/Sources/WireGuardKitGo/relay_bind.go b/Sources/WireGuardKitGo/relay_bind.go
 new file mode 100644
-index 0000000..8e8a019
+index 0000000..d62ebef
 --- /dev/null
 +++ b/Sources/WireGuardKitGo/relay_bind.go
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,304 @@
 +/* SPDX-License-Identifier: MIT
 + *
 + * Copyright (C) 2018-2026 WireGuard LLC. All Rights Reserved.
@@ -387,8 +539,9 @@ index 0000000..8e8a019
 +	if port == 0 {
 +		port = 51820
 +	}
++	recvCh := b.recv
 +	fn := func(buff []byte) (int, conn.Endpoint, error) {
-+		dg, ok := <-b.recv
++		dg, ok := <-recvCh
 +		if !ok {
 +			return 0, nil, net.ErrClosed
 +		}
@@ -454,21 +607,27 @@ index 0000000..8e8a019
 +	return RelayEndpoint(s), nil
 +}
 +
-+// inject pushes an inbound datagram into the bind. It returns net.ErrClosed
-+// after Close has been called.
++var errRelayReceiveQueueFull = errors.New("relay receive queue full")
++
++// inject pushes an inbound datagram into the bind without blocking the C
++// caller. It returns net.ErrClosed after Close has been called and
++// errRelayReceiveQueueFull when the receive buffer is full.
 +func (b *RelayBind) inject(data []byte, endpoint string) error {
-+	b.mu.Lock()
-+	if b.closed {
-+		b.mu.Unlock()
-+		return net.ErrClosed
-+	}
-+	ch := b.recv
-+	b.mu.Unlock()
 +	// copy because the buffer ownership stays with the C caller after return.
 +	cp := make([]byte, len(data))
 +	copy(cp, data)
-+	ch <- relayDatagram{data: cp, endpoint: RelayEndpoint(endpoint)}
-+	return nil
++
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	if b.closed {
++		return net.ErrClosed
++	}
++	select {
++	case b.recv <- relayDatagram{data: cp, endpoint: RelayEndpoint(endpoint)}:
++		return nil
++	default:
++		return errRelayReceiveQueueFull
++	}
 +}
 +
 +// relayBindHandles maps tunnel handles back to their RelayBind so the
@@ -530,13 +689,13 @@ index 0000000..8e8a019
 +	if err != nil {
 +		logger.Errorf("Unable to set IPC settings: %v", err)
 +		dev.Close()
-+		unix.Close(dupTunFd)
 +		return -1
 +	}
 +
 +	dev.Up()
 +	logger.Verbosef("Device started with relay bind")
 +
++	tunnelHandlesMu.Lock()
 +	var i int32
 +	for i = 0; i < math.MaxInt32; i++ {
 +		if _, exists := tunnelHandles[i]; !exists {
@@ -544,12 +703,13 @@ index 0000000..8e8a019
 +		}
 +	}
 +	if i == math.MaxInt32 {
++		tunnelHandlesMu.Unlock()
 +		dev.Close()
-+		unix.Close(dupTunFd)
 +		return -1
 +	}
 +	tunnelHandles[i] = tunnelHandle{dev, logger}
 +	registerRelayBind(i, bind)
++	tunnelHandlesMu.Unlock()
 +	return i
 +}
 +
@@ -584,10 +744,10 @@ index 0000000..8e8a019
 +}
 diff --git a/Sources/WireGuardKitGo/relay_bind_test.go b/Sources/WireGuardKitGo/relay_bind_test.go
 new file mode 100644
-index 0000000..467e167
+index 0000000..9b215b4
 --- /dev/null
 +++ b/Sources/WireGuardKitGo/relay_bind_test.go
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,178 @@
 +/* SPDX-License-Identifier: MIT
 + *
 + * Copyright (C) 2018-2026 WireGuard LLC. All Rights Reserved.
@@ -599,10 +759,10 @@ index 0000000..467e167
 +package main
 +
 +import (
++	"errors"
 +	"net"
 +	"sync"
 +	"testing"
-+	"unsafe"
 +)
 +
 +func TestRelayBindOpenAndInject(t *testing.T) {
@@ -692,10 +852,80 @@ index 0000000..467e167
 +	}
 +}
 +
-+// Ensure the unsafe.Pointer alias compiles even when the bind has no
-+// callback. This guards against accidental nil-pointer dereferences on the C
-+// side if someone later wires the callback up without a context.
-+var _ = unsafe.Pointer(nil)
++func TestRelayBindOpenReArmDoesNotRaceOldReceiveFunc(t *testing.T) {
++	bind := NewRelayBind(nil, nil)
++	defer bind.Close()
++
++	firstFns, _, err := bind.Open(0)
++	if err != nil {
++		t.Fatalf("first Open returned error: %v", err)
++	}
++
++	var wg sync.WaitGroup
++	wg.Add(1)
++	var firstErr error
++	go func() {
++		defer wg.Done()
++		buf := make([]byte, 64)
++		_, _, firstErr = firstFns[0](buf)
++	}()
++
++	if err := bind.Close(); err != nil {
++		t.Fatalf("Close returned error: %v", err)
++	}
++	if _, _, err := bind.Open(0); err != nil {
++		t.Fatalf("second Open returned error: %v", err)
++	}
++
++	wg.Wait()
++	if !errors.Is(firstErr, net.ErrClosed) {
++		t.Fatalf("old ReceiveFunc returned %v, want net.ErrClosed", firstErr)
++	}
++}
++
++func TestRelayBindInjectConcurrentWithCloseDoesNotPanic(t *testing.T) {
++	bind := NewRelayBind(nil, nil)
++	if _, _, err := bind.Open(0); err != nil {
++		t.Fatalf("Open returned error: %v", err)
++	}
++
++	var wg sync.WaitGroup
++	for i := 0; i < 4; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			payload := []byte{0x01, 0x02, 0x03}
++			for j := 0; j < 200; j++ {
++				err := bind.inject(payload, "peer:51820")
++				if err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, errRelayReceiveQueueFull) {
++					t.Errorf("unexpected inject error: %v", err)
++				}
++			}
++		}()
++	}
++
++	for j := 0; j < 50; j++ {
++		_ = bind.Close()
++		_, _, _ = bind.Open(0)
++	}
++	_ = bind.Close()
++	wg.Wait()
++}
++
++func TestRelayBindInjectFullQueueDoesNotBlock(t *testing.T) {
++	bind := NewRelayBind(nil, nil)
++	defer bind.Close()
++
++	payload := []byte{0x42}
++	for i := 0; i < 64; i++ {
++		if err := bind.inject(payload, "peer:51820"); err != nil {
++			t.Fatalf("inject %d returned unexpected error: %v", i, err)
++		}
++	}
++	if err := bind.inject(payload, "peer:51820"); !errors.Is(err, errRelayReceiveQueueFull) {
++		t.Fatalf("inject on full queue returned %v, want errRelayReceiveQueueFull", err)
++	}
++}
 diff --git a/Sources/WireGuardKitGo/wireguard.h b/Sources/WireGuardKitGo/wireguard.h
 index fdb66c2..1cc861b 100644
 --- a/Sources/WireGuardKitGo/wireguard.h

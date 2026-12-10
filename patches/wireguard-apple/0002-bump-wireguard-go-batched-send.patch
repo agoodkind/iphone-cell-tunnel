@@ -750,16 +750,16 @@ index 278aef8..00d5b26 100644
 +gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c h1:m/r7OM+Y2Ty1sgBQ7Qb27VgIMBW8ZZhT4gLnUyDIhzI=
 +gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c/go.mod h1:3r5CMtNQMKIvBlrmM9xWUNamjKBYPOWyXOjmg5Kts3g=
 diff --git a/Sources/WireGuardKitGo/relay_bind.go b/Sources/WireGuardKitGo/relay_bind.go
-index 8e8a019..418f851 100644
+index d62ebef..3a3e6c3 100644
 --- a/Sources/WireGuardKitGo/relay_bind.go
 +++ b/Sources/WireGuardKitGo/relay_bind.go
-@@ -99,13 +99,18 @@ func (b *RelayBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
- 	if port == 0 {
+@@ -100,13 +100,18 @@ func (b *RelayBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
  		port = 51820
  	}
+ 	recvCh := b.recv
 -	fn := func(buff []byte) (int, conn.Endpoint, error) {
 +	fn := func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
- 		dg, ok := <-b.recv
+ 		dg, ok := <-recvCh
  		if !ok {
 -			return 0, nil, net.ErrClosed
 +			return 0, net.ErrClosed
@@ -776,7 +776,7 @@ index 8e8a019..418f851 100644
  	}
  	return []conn.ReceiveFunc{fn}, port, nil
  }
-@@ -126,8 +131,15 @@ func (b *RelayBind) Close() error {
+@@ -127,8 +132,15 @@ func (b *RelayBind) Close() error {
  // SetMark is a no-op since the relay transport is opaque to the kernel.
  func (*RelayBind) SetMark(_ uint32) error { return nil }
  
@@ -794,7 +794,7 @@ index 8e8a019..418f851 100644
  	rep, ok := ep.(RelayEndpoint)
  	if !ok {
  		return conn.ErrWrongEndpointType
-@@ -148,11 +160,13 @@ func (b *RelayBind) Send(buff []byte, ep conn.Endpoint) error {
+@@ -149,11 +161,13 @@ func (b *RelayBind) Send(buff []byte, ep conn.Endpoint) error {
  	if len(epBytes) > 0 {
  		epPtr = (*C.uint8_t)(unsafe.Pointer(&epBytes[0]))
  	}
@@ -813,13 +813,13 @@ index 8e8a019..418f851 100644
  }
  
 diff --git a/Sources/WireGuardKitGo/relay_bind_test.go b/Sources/WireGuardKitGo/relay_bind_test.go
-index 467e167..3e4e927 100644
+index 9b215b4..725b652 100644
 --- a/Sources/WireGuardKitGo/relay_bind_test.go
 +++ b/Sources/WireGuardKitGo/relay_bind_test.go
 @@ -13,6 +13,8 @@ import (
+ 	"net"
  	"sync"
  	"testing"
- 	"unsafe"
 +
 +	"golang.zx2c4.com/wireguard/conn"
  )
@@ -886,4 +886,17 @@ index 467e167..3e4e927 100644
 +	}
  }
  
- // Ensure the unsafe.Pointer alias compiles even when the bind has no
+ func TestRelayBindOpenReArmDoesNotRaceOldReceiveFunc(t *testing.T) {
+@@ -116,8 +128,10 @@ func TestRelayBindOpenReArmDoesNotRaceOldReceiveFunc(t *testing.T) {
+ 	var firstErr error
+ 	go func() {
+ 		defer wg.Done()
+-		buf := make([]byte, 64)
+-		_, _, firstErr = firstFns[0](buf)
++		packets := [][]byte{make([]byte, 64)}
++		sizes := make([]int, 1)
++		eps := make([]conn.Endpoint, 1)
++		_, firstErr = firstFns[0](packets, sizes, eps)
+ 	}()
+ 
+ 	if err := bind.Close(); err != nil {
