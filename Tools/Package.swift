@@ -10,22 +10,30 @@
 import Foundation
 import PackageDescription
 
-// swift-makefile is consumed upstream by default. SWIFT_MK_DEV_DIR overrides it to a
-// local checkout for development, the same override the make layer uses; never hardcode
-// a relative path to it.
-let swiftMakefileDependency: Package.Dependency = {
-  let devDir = ProcessInfo.processInfo.environment["SWIFT_MK_DEV_DIR"] ?? ""
-  if !devDir.trimmingCharacters(in: .whitespaces).isEmpty {
-    return .package(path: devDir)
-  }
-  return .package(url: "https://github.com/agoodkind/swift-makefile.git", branch: "main")
-}()
-
 let repositoryRootPath = URL(fileURLWithPath: #filePath)
   .deletingLastPathComponent()
   .deletingLastPathComponent()
   .standardizedFileURL
   .path
+
+// Resolve swift-makefile from SWIFT_MK_DEV_DIR when developing the engine locally,
+// or from the .make snapshot that bootstrap.mk and swift.mk provision from
+// agoodkind/swift-makefile@main so CellTunnelDev always builds against the latest engine.
+let swiftMakefilePath: String = {
+  let devDir =
+    ProcessInfo.processInfo.environment["SWIFT_MK_DEV_DIR"]?
+    .trimmingCharacters(in: .whitespaces) ?? ""
+  if !devDir.isEmpty {
+    return devDir
+  }
+  return URL(fileURLWithPath: repositoryRootPath)
+    .appendingPathComponent(".make")
+    .standardizedFileURL
+    .path
+}()
+let swiftMakefileDependency = Package.Dependency.package(path: swiftMakefilePath)
+let swiftMakefilePackageIdentity = URL(fileURLWithPath: swiftMakefilePath).lastPathComponent
+
 let swiftMakefileManagedRootPath = URL(fileURLWithPath: repositoryRootPath)
   .appendingPathComponent(".make/dev/iphone-cell-tunnel")
   .standardizedFileURL
@@ -67,7 +75,7 @@ let package = Package(
         .product(name: "CellTunnelCore", package: cellTunnelPackageIdentity),
         .product(name: "CellTunnelLog", package: cellTunnelPackageIdentity),
         .product(name: "IP", package: "swift-ip"),
-        .product(name: "SwiftMkCore", package: "swift-makefile"),
+        .product(name: "SwiftMkCore", package: swiftMakefilePackageIdentity),
       ],
       path: "CellTunnelDev"
     ),

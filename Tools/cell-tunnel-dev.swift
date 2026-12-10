@@ -9,9 +9,13 @@ func environmentArguments(_ key: String) -> [String] {
   return environmentValue.split(whereSeparator: \.isWhitespace).map(String.init)
 }
 
-func swiftBuildArguments(packagePath: String, additionalArguments: [String]) -> [String] {
+func swiftBuildArguments(
+  packagePath: String,
+  cacheArguments: [String],
+  additionalArguments: [String]
+) -> [String] {
   var arguments = ["swift", "build"]
-  arguments.append(contentsOf: environmentArguments("SWIFT_MK_SWIFTPM_CACHE_ARGS"))
+  arguments.append(contentsOf: cacheArguments)
   arguments.append(contentsOf: ["--package-path", packagePath])
   arguments.append(contentsOf: additionalArguments)
   return arguments
@@ -21,10 +25,36 @@ do {
   let currentDirectoryURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
   let toolsPackageDirectory = currentDirectoryURL.appendingPathComponent(
     toolsPackageDirectoryName)
+  var cacheArguments = environmentArguments("SWIFT_MK_SWIFTPM_CACHE_ARGS")
+  if let swiftMkBin = ProcessInfo.processInfo.environment["SWIFT_MK_BIN"],
+    !swiftMkBin.isEmpty,
+    FileManager.default.isExecutableFile(atPath: swiftMkBin)
+  {
+    let cacheArgsProcess = Process()
+    let cacheArgsPipe = Pipe()
+    cacheArgsProcess.executableURL = URL(fileURLWithPath: swiftMkBin)
+    cacheArgsProcess.arguments = [
+      "toolchain", "swiftpm", "cache-args", "--package-path", toolsPackageDirectory.path,
+    ]
+    cacheArgsProcess.currentDirectoryURL = currentDirectoryURL
+    cacheArgsProcess.environment = ProcessInfo.processInfo.environment
+    cacheArgsProcess.standardOutput = cacheArgsPipe
+    cacheArgsProcess.standardError = FileHandle.nullDevice
+    try cacheArgsProcess.run()
+    cacheArgsProcess.waitUntilExit()
+    if cacheArgsProcess.terminationStatus == 0 {
+      let data = cacheArgsPipe.fileHandleForReading.readDataToEndOfFile()
+      let output = String(data: data, encoding: .utf8) ?? ""
+      cacheArguments =
+        output.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
+    }
+  }
+
   let buildProcess = Process()
   buildProcess.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   buildProcess.arguments = swiftBuildArguments(
     packagePath: toolsPackageDirectory.path,
+    cacheArguments: cacheArguments,
     additionalArguments: ["--product", "CellTunnelDev"]
   )
   buildProcess.currentDirectoryURL = currentDirectoryURL
@@ -40,12 +70,13 @@ do {
   binPathProcess.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   binPathProcess.arguments = swiftBuildArguments(
     packagePath: toolsPackageDirectory.path,
+    cacheArguments: cacheArguments,
     additionalArguments: ["--show-bin-path"]
   )
   binPathProcess.currentDirectoryURL = currentDirectoryURL
   binPathProcess.environment = ProcessInfo.processInfo.environment
   binPathProcess.standardOutput = outputPipe
-  binPathProcess.standardError = outputPipe
+  binPathProcess.standardError = FileHandle.standardError
   try binPathProcess.run()
   binPathProcess.waitUntilExit()
 
