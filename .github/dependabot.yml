@@ -1,29 +1,28 @@
 version: 2
 updates:
-  - package-ecosystem: "swift"
-    directory: "/"
+  - package-ecosystem: swift
+    directory: /
     schedule:
-      interval: "cron"
+      interval: cron
       cronjob: "0 6 * * *"
-      timezone: "America/Los_Angeles"
-    open-pull-requests-limit: 10
+      timezone: America/Los_Angeles
+    groups:
+      swift-packages:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 5
     reviewers:
-      - "agoodkind"
-  - package-ecosystem: "swift"
-    directory: "/Tuist"
+      - agoodkind
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "cron"
+      interval: cron
       cronjob: "0 6 * * *"
-      timezone: "America/Los_Angeles"
-    open-pull-requests-limit: 10
+      timezone: America/Los_Angeles
+    groups:
+      actions:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 3
     reviewers:
-      - "agoodkind"
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "cron"
-      cronjob: "0 6 * * *"
-      timezone: "America/Los_Angeles"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "agoodkind"
+      - agoodkind

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "name": "wireguard-apple",
+      "upstream_repository": "WireGuard/wireguard-apple",
+      "upstream_commit": "2fec12a6e1f6e3460b6ee483aa00ad29cddadab1",
+      "expected_tree": "87200591c90786927ae101acbcd3ecf88b19da9b",
+      "patches": [
+        {
+          "path": "wireguard-apple/0001-add-relay-bind.patch",
+          "sha256": "bd56ba33b1c239f5a57748edbcd8e767146a968add009455b06e186f661859e2",
+          "expected_tree": "b5fff377a101ee9f645288d4ac7d9d66b27bff96"
+        },
+        {
+          "path": "wireguard-apple/0002-bump-wireguard-go-batched-send.patch",
+          "sha256": "bb89018d27c478aaf9fcf5e2b60acf40f433fcbd4f88da62131a7d0b3d3f266b",
+          "expected_tree": "87200591c90786927ae101acbcd3ecf88b19da9b"
+        }
+      ]
+    }
+  ]
+}

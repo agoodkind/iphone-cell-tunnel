@@ -67,6 +67,6 @@ import PackageDescription
 let package = Package(
   name: "CellTunnelTuistDependencies",
   dependencies: [
-    .package(url: "https://github.com/agoodkind/wireguard-apple.git", branch: "master")
+    .package(path: ".vendor-src/wireguard-apple")
   ]
 )
