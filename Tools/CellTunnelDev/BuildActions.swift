@@ -14,12 +14,16 @@ import SwiftMkCore
 private let logger = CellTunnelLog.logger(category: .build)
 
 func generateProject() throws {
+  // Materialize the verified patched wireguard-apple tree before Tuist reads
+  // Tuist/Package.swift or checks the workspace fingerprint.
+  try WireGuardPatch.ensurePrepared()
   // Render before the fingerprint check. The generated config carries the build
   // identity, which changes with the commit and with the release tag rather than with
   // any project input, so a project that needs no regeneration still needs a current
   // config. The renderer writes only on change, so an unchanged identity costs nothing.
   try renderGeneratedFiles()
   if try projectGenerationIsCurrent() {
+    try WireGuardPatch.normalizeWorkspace()
     return
   }
   guard Toolchain.installDependencies(.tuist) == 0 else {
@@ -36,6 +40,7 @@ func generateProject() throws {
       throw ToolError.failure("tuist generate failed")
     }
   }
+  try WireGuardPatch.normalizeWorkspace()
   try recordProjectGenerationFingerprint()
 }
 
@@ -83,6 +88,7 @@ private let projectGenerationSources: [URL] = [
   repoRoot.appendingPathComponent("Project.swift"),
   repoRoot.appendingPathComponent("Tuist.swift"),
   repoRoot.appendingPathComponent("Tuist/Package.swift"),
+  WireGuardPatch.manifestURL,
 ]
 
 /// Every directory the project manifest picks up by glob.
@@ -141,7 +147,11 @@ private let projectGenerationFingerprintURL: URL =
 
 private func projectGenerationIsCurrent() throws -> Bool {
   let workspacePath = repoRoot.appendingPathComponent("CellTunnel.xcworkspace").path
-  guard fileManager.fileExists(atPath: workspacePath) else {
+  let wireGuardProjectPath = WireGuardPatch.sourceDirectory
+    .appendingPathComponent("WireGuardKit.xcodeproj", isDirectory: true).path
+  guard fileManager.fileExists(atPath: workspacePath),
+    fileManager.fileExists(atPath: wireGuardProjectPath)
+  else {
     return false
   }
   let fingerprint = try projectGenerationSourceFingerprint()
@@ -360,13 +370,9 @@ func launchPhoneDevice() throws {
 
 // MARK: - WireGuard Go bridge
 
-/// The wireguard-apple Go bridge sources, vendored through Tuist.
+/// The patched wireguard-apple Go bridge sources materialized from upstream.
 private let wireGuardGoBridgeSourcePath: URL =
-  repoRoot
-  .appendingPathComponent("Tuist", isDirectory: true)
-  .appendingPathComponent(".build", isDirectory: true)
-  .appendingPathComponent("checkouts", isDirectory: true)
-  .appendingPathComponent("wireguard-apple", isDirectory: true)
+  WireGuardPatch.sourceDirectory
   .appendingPathComponent("Sources", isDirectory: true)
   .appendingPathComponent("WireGuardKitGo", isDirectory: true)
 
@@ -389,11 +395,12 @@ private let wireGuardGoBridgeTempDirectory: URL =
 /// in time, so it is built here, at the start of every build, before the
 /// xcodebuild graph starts.
 func buildWireGuardGoBridge() throws {
+  try WireGuardPatch.ensurePrepared()
   guard fileManager.fileExists(atPath: wireGuardGoBridgeSourcePath.path) else {
     throw ToolError.failure(
       """
       wireguard-apple WireGuardKitGo source not found at \
-      \(wireGuardGoBridgeSourcePath.path); run tuist install first
+      \(wireGuardGoBridgeSourcePath.path); patch preparation did not materialize Sources/WireGuardKitGo
       """
     )
   }
