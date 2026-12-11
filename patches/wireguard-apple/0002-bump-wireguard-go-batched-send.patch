@@ -759,6 +759,9 @@ index d62ebef..3a3e6c3 100644
  	recvCh := b.recv
 -	fn := func(buff []byte) (int, conn.Endpoint, error) {
 +	fn := func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
++		if len(packets) == 0 || len(sizes) == 0 || len(eps) == 0 {
++			return 0, net.ErrClosed
++		}
  		dg, ok := <-recvCh
  		if !ok {
 -			return 0, nil, net.ErrClosed
@@ -766,9 +769,6 @@ index d62ebef..3a3e6c3 100644
  		}
 -		n := copy(buff, dg.data)
 -		return n, dg.endpoint, nil
-+		if len(packets) == 0 || len(sizes) == 0 || len(eps) == 0 {
-+			return 0, net.ErrClosed
-+		}
 +		n := copy(packets[0], dg.data)
 +		sizes[0] = n
 +		eps[0] = dg.endpoint

@@ -139,7 +139,7 @@ enum WireGuardPatch {
       throw ToolError.failure("patches/manifest.json does not declare wireguard-apple")
     }
     let expectedStamp = "\(sha256Hex(manifestData)):\(source.expectedTree)"
-    if isCurrent(expectedStamp: expectedStamp) {
+    if isCurrent(expectedStamp: expectedStamp, expectedTree: source.expectedTree) {
       patchLogger.notice("wireguard-apple patched source is current")
       return
     }
@@ -216,7 +216,7 @@ enum WireGuardPatch {
     )
   }
 
-  private static func isCurrent(expectedStamp: String) -> Bool {
+  private static func isCurrent(expectedStamp: String, expectedTree: String) -> Bool {
     let packageManifest = sourceDirectory.appendingPathComponent("Package.swift")
     guard fileManager.fileExists(atPath: packageManifest.path),
       fileManager.fileExists(atPath: stampURL.path)
@@ -225,13 +225,41 @@ enum WireGuardPatch {
     }
     do {
       let stored = try String(contentsOf: stampURL, encoding: .utf8)
-      return stored.trimmingCharacters(in: .whitespacesAndNewlines) == expectedStamp
+      guard stored.trimmingCharacters(in: .whitespacesAndNewlines) == expectedStamp else {
+        return false
+      }
+      return try computeDirectoryTree(at: sourceDirectory) == expectedTree
     } catch {
       patchLogger.warning(
-        "failed to read wireguard-apple patch stamp: \(error.localizedDescription, privacy: .public)"
+        "failed to verify wireguard-apple checkout: \(error.localizedDescription, privacy: .public)"
       )
       return false
     }
+  }
+
+  private static func computeDirectoryTree(at directory: URL) throws -> String {
+    let temporary = fileManager.temporaryDirectory.appendingPathComponent(
+      "celltunnel-wg-verify-\(UUID().uuidString)", isDirectory: true)
+    try fileManager.createDirectory(at: temporary, withIntermediateDirectories: false)
+    defer {
+      do {
+        try fileManager.removeItem(at: temporary)
+      } catch {
+        patchLogger.warning(
+          "failed to remove temporary tree verify directory: \(error.localizedDescription, privacy: .public)"
+        )
+      }
+    }
+
+    let bareRepo = temporary.appendingPathComponent("verify.git", isDirectory: true)
+    _ = try git(["init", "--bare", "--quiet", bareRepo.path])
+    let prefix = ["--git-dir", bareRepo.path, "--work-tree", directory.path]
+    let environment: [String: String] = [
+      "GIT_INDEX_FILE": temporary.appendingPathComponent("index").path,
+      "GIT_OBJECT_DIRECTORY": bareRepo.appendingPathComponent("objects").path,
+    ]
+    _ = try git(prefix + ["add", "--all", "--force"], environment: environment)
+    return try git(["--git-dir", bareRepo.path, "write-tree"], environment: environment)
   }
 
   private static func verifyPatchChecksums(
