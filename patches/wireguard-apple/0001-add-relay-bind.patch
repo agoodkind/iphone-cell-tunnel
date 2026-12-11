@@ -252,26 +252,33 @@ index f7be19b..81be429 100644
                  case .temporaryShutdown:
                      self.state = .temporaryShutdown(settingsGenerator)
  
-@@ -337,6 +519,30 @@ public class WireGuardAdapter {
+@@ -337,6 +519,37 @@ public class WireGuardAdapter {
          }
      }
  
 +    private func clearNetworkSettings() {
 +        guard let packetTunnelProvider = self.packetTunnelProvider else { return }
 +        var systemError: Error?
++        var completed = false
 +        let condition = NSCondition()
++
++        packetTunnelProvider.setTunnelNetworkSettings(nil) { error in
++            condition.lock()
++            systemError = error
++            completed = true
++            condition.signal()
++            condition.unlock()
++        }
++
++        let setTunnelNetworkSettingsTimeout: TimeInterval = 5 // seconds
++        let deadline = Date().addingTimeInterval(setTunnelNetworkSettingsTimeout)
 +
 +        condition.lock()
 +        defer { condition.unlock() }
 +
-+        packetTunnelProvider.setTunnelNetworkSettings(nil) { error in
-+            systemError = error
-+            condition.signal()
-+        }
++        while !completed && condition.wait(until: deadline) {}
 +
-+        let setTunnelNetworkSettingsTimeout: TimeInterval = 5 // seconds
-+
-+        if condition.wait(until: Date().addingTimeInterval(setTunnelNetworkSettingsTimeout)) {
++        if completed {
 +            if let systemError = systemError {
 +                self.logHandler(.error, "Failed to clear tunnel network settings: \(systemError.localizedDescription)")
 +            }
@@ -283,7 +290,7 @@ index f7be19b..81be429 100644
      /// Resolve peers of the given tunnel configuration.
      /// - Parameter tunnelConfiguration: tunnel configuration.
      /// - Throws: an error of type `WireGuardAdapterError`.
-@@ -420,6 +626,8 @@ public class WireGuardAdapter {
+@@ -420,6 +633,8 @@ public class WireGuardAdapter {
          if case .started(let handle, _) = self.state {
              wgBumpSockets(handle)
          }
@@ -292,7 +299,7 @@ index f7be19b..81be429 100644
          #elseif os(iOS)
          switch self.state {
          case .started(let handle, let settingsGenerator):
-@@ -456,6 +664,11 @@ public class WireGuardAdapter {
+@@ -456,6 +671,11 @@ public class WireGuardAdapter {
                  self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
              }
  
@@ -348,7 +355,7 @@ index 5d24982..e173d26 100644
  	var i int32
  	for i = 0; i < math.MaxInt32; i++ {
  		if _, exists := tunnelHandles[i]; !exists {
-@@ -126,26 +131,34 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
+@@ -126,26 +131,35 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
  		}
  	}
  	if i == math.MaxInt32 {
@@ -367,6 +374,7 @@ index 5d24982..e173d26 100644
  	dev, ok := tunnelHandles[tunnelHandle]
 +	if ok {
 +		delete(tunnelHandles, tunnelHandle)
++		unregisterRelayBind(tunnelHandle)
 +	}
 +	tunnelHandlesMu.Unlock()
  	if !ok {
@@ -384,7 +392,7 @@ index 5d24982..e173d26 100644
  	if !ok {
  		return 0
  	}
-@@ -162,7 +175,9 @@ func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
+@@ -162,7 +176,9 @@ func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
  
  //export wgGetConfig
  func wgGetConfig(tunnelHandle int32) *C.char {
@@ -394,7 +402,7 @@ index 5d24982..e173d26 100644
  	if !ok {
  		return nil
  	}
-@@ -175,7 +190,9 @@ func wgGetConfig(tunnelHandle int32) *C.char {
+@@ -175,7 +191,9 @@ func wgGetConfig(tunnelHandle int32) *C.char {
  
  //export wgBumpSockets
  func wgBumpSockets(tunnelHandle int32) {
@@ -404,7 +412,7 @@ index 5d24982..e173d26 100644
  	if !ok {
  		return
  	}
-@@ -195,7 +212,9 @@ func wgBumpSockets(tunnelHandle int32) {
+@@ -195,7 +213,9 @@ func wgBumpSockets(tunnelHandle int32) {
  
  //export wgDisableSomeRoamingForBrokenMobileSemantics
  func wgDisableSomeRoamingForBrokenMobileSemantics(tunnelHandle int32) {
@@ -419,7 +427,7 @@ new file mode 100644
 index 0000000..d62ebef
 --- /dev/null
 +++ b/Sources/WireGuardKitGo/relay_bind.go
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,300 @@
 +/* SPDX-License-Identifier: MIT
 + *
 + * Copyright (C) 2018-2026 WireGuard LLC. All Rights Reserved.
@@ -487,7 +495,7 @@ index 0000000..d62ebef
 +// RelayBind is a conn.Bind that hands outbound datagrams to a C callback and
 +// accepts inbound datagrams that Swift pushes in via wgRelayBindInjectReceive.
 +type RelayBind struct {
-+	mu      sync.Mutex
++	mu      sync.RWMutex
 +	closed  bool
 +	recv    chan relayDatagram
 +	sendCb  C.wg_relay_send_callback_t
@@ -555,14 +563,13 @@ index 0000000..d62ebef
 +	if !ok {
 +		return conn.ErrWrongEndpointType
 +	}
-+	b.mu.Lock()
-+	cb := b.sendCb
-+	ctx := b.sendCtx
-+	closed := b.closed
-+	b.mu.Unlock()
-+	if closed {
++	b.mu.RLock()
++	defer b.mu.RUnlock()
++	if b.closed {
 +		return net.ErrClosed
 +	}
++	cb := b.sendCb
++	ctx := b.sendCtx
 +	if cb == nil {
 +		return nil
 +	}
@@ -599,8 +606,8 @@ index 0000000..d62ebef
 +	cp := make([]byte, len(data))
 +	copy(cp, data)
 +
-+	b.mu.Lock()
-+	defer b.mu.Unlock()
++	b.mu.RLock()
++	defer b.mu.RUnlock()
 +	if b.closed {
 +		return net.ErrClosed
 +	}
@@ -712,13 +719,10 @@ index 0000000..d62ebef
 +	_ = bind.inject(payload, ep)
 +}
 +
-+// teardown hook so wgTurnOff also drops the bind from the lookup map.
-+// We piggy-back on the existing wgTurnOff by wrapping the handle removal:
-+// in api-apple.go wgTurnOff already deletes from tunnelHandles, so we add
-+// a parallel cleanup here that the consumer can call right before wgTurnOff
-+// (or we just leave the entry to be replaced when a handle slot is reused;
-+// since NewRelayBind closes its channel on bind.Close() via dev.Close()
-+// during wgTurnOff, the entry becoming stale is harmless).
++// wgTurnOff removes the relay bind entry under tunnelHandlesMu when closing a
++// tunnel handle. wgRelayBindUnregister remains exported as an explicit,
++// idempotent cleanup helper for callers that unregister before calling
++// wgTurnOff.
 +//
 +//export wgRelayBindUnregister
 +func wgRelayBindUnregister(handle int32) {
