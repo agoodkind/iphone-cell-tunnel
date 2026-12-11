@@ -147,7 +147,11 @@ private let projectGenerationFingerprintURL: URL =
 
 private func projectGenerationIsCurrent() throws -> Bool {
   let workspacePath = repoRoot.appendingPathComponent("CellTunnel.xcworkspace").path
-  guard fileManager.fileExists(atPath: workspacePath) else {
+  let wireGuardProjectPath = WireGuardPatch.sourceDirectory
+    .appendingPathComponent("WireGuardKit.xcodeproj", isDirectory: true).path
+  guard fileManager.fileExists(atPath: workspacePath),
+    fileManager.fileExists(atPath: wireGuardProjectPath)
+  else {
     return false
   }
   let fingerprint = try projectGenerationSourceFingerprint()

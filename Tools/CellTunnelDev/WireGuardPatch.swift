@@ -130,6 +130,14 @@ enum WireGuardPatch {
     .appendingPathComponent(".vendor-src", isDirectory: true)
     .appendingPathComponent("wireguard-apple.stamp")
 
+  /// Top-level directories Tuist and SwiftPM generate inside the local
+  /// `wireguard-apple` package directory after patch materialization.
+  private static let generatedVendorPaths: [String] = [
+    ".build",
+    "Derived",
+    "WireGuardKit.xcodeproj",
+  ]
+
   static func ensurePrepared() throws {
     patchLogger.notice("verifying wireguard-apple patch manifest")
     let manifestData = try Data(contentsOf: manifestURL)
@@ -237,7 +245,7 @@ enum WireGuardPatch {
     }
   }
 
-  private static func computeDirectoryTree(at directory: URL) throws -> String {
+  static func computeDirectoryTree(at directory: URL) throws -> String {
     let temporary = fileManager.temporaryDirectory.appendingPathComponent(
       "celltunnel-wg-verify-\(UUID().uuidString)", isDirectory: true)
     try fileManager.createDirectory(at: temporary, withIntermediateDirectories: false)
@@ -253,12 +261,20 @@ enum WireGuardPatch {
 
     let bareRepo = temporary.appendingPathComponent("verify.git", isDirectory: true)
     _ = try git(["init", "--bare", "--quiet", bareRepo.path])
-    let prefix = ["--git-dir", bareRepo.path, "--work-tree", directory.path]
+    let prefix = [
+      "-C", directory.path,
+      "--git-dir", bareRepo.path,
+      "--work-tree", directory.path,
+    ]
     let environment: [String: String] = [
       "GIT_INDEX_FILE": temporary.appendingPathComponent("index").path,
       "GIT_OBJECT_DIRECTORY": bareRepo.appendingPathComponent("objects").path,
     ]
-    _ = try git(prefix + ["add", "--all", "--force"], environment: environment)
+    let exclusions = generatedVendorPaths.map { ":(exclude,top)\($0)" }
+    _ = try git(
+      prefix + ["add", "--all", "--force", "--", "."] + exclusions,
+      environment: environment
+    )
     return try git(["--git-dir", bareRepo.path, "write-tree"], environment: environment)
   }
 

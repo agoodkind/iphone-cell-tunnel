@@ -102,6 +102,26 @@ struct WireGuardPatchTests {
     let contents = try String(
       contentsOf: output.appendingPathComponent("file.txt"), encoding: .utf8)
     #expect(contents == "hello\npatched\n")
+    #expect(try WireGuardPatch.computeDirectoryTree(at: output) == expectedTree)
+
+    // Tuist and SwiftPM generate these directories inside the local package
+    // checkout after materialization; tree verification must ignore them so
+    // subsequent prebuild checks do not wipe WireGuardKit.xcodeproj.
+    for generatedDirectory in [".build", "Derived", "WireGuardKit.xcodeproj"] {
+      let directoryURL = output.appendingPathComponent(generatedDirectory, isDirectory: true)
+      try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+      try "generated\n".write(
+        to: directoryURL.appendingPathComponent("artifact.txt"),
+        atomically: true,
+        encoding: .utf8
+      )
+    }
+    #expect(try WireGuardPatch.computeDirectoryTree(at: output) == expectedTree)
+
+    // Modifying a verified source file must invalidate the tree hash.
+    try "tampered\n".write(
+      to: output.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+    #expect(try WireGuardPatch.computeDirectoryTree(at: output) != expectedTree)
   }
 
   @Test("rejects mismatched patch checksum")

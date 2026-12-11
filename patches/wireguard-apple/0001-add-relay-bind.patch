@@ -252,25 +252,7 @@ index f7be19b..81be429 100644
                  case .temporaryShutdown:
                      self.state = .temporaryShutdown(settingsGenerator)
  
-@@ -278,9 +460,16 @@ public class WireGuardAdapter {
- 
-                 completionHandler(nil)
-             } catch let error as WireGuardAdapterError {
-+                if didApplyNetworkSettings {
-+                    self.clearNetworkSettings()
-+                }
-                 completionHandler(error)
-             } catch {
--                fatalError()
-+                if didApplyNetworkSettings {
-+                    self.clearNetworkSettings()
-+                }
-+                self.logHandler(.error, "Unexpected error starting relay tunnel: \(error.localizedDescription)")
-+                completionHandler(.startWireGuardBackend(-1))
-             }
-         }
-     }
-@@ -337,6 +526,30 @@ public class WireGuardAdapter {
+@@ -337,6 +519,30 @@ public class WireGuardAdapter {
          }
      }
  
@@ -301,7 +283,7 @@ index f7be19b..81be429 100644
      /// Resolve peers of the given tunnel configuration.
      /// - Parameter tunnelConfiguration: tunnel configuration.
      /// - Throws: an error of type `WireGuardAdapterError`.
-@@ -420,6 +633,8 @@ public class WireGuardAdapter {
+@@ -420,6 +626,8 @@ public class WireGuardAdapter {
          if case .started(let handle, _) = self.state {
              wgBumpSockets(handle)
          }
@@ -310,7 +292,7 @@ index f7be19b..81be429 100644
          #elseif os(iOS)
          switch self.state {
          case .started(let handle, let settingsGenerator):
-@@ -456,6 +671,11 @@ public class WireGuardAdapter {
+@@ -456,6 +664,11 @@ public class WireGuardAdapter {
                  self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
              }
  
