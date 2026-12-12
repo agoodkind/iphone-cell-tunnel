@@ -6,6 +6,7 @@
 //  Copyright © 2026, all rights reserved.
 //
 
+import CellTunnelCore
 import CellTunnelLog
 import Foundation
 import SwiftMkCore
@@ -249,14 +250,26 @@ private func buildMacCatalyst(configuration: String, receipt: GateReceipt? = nil
   )
 }
 
-private func printBuildArtifactFingerprints(target: BuildTarget, configuration: String) throws {
-  let ctlPath = productsDirectory.appendingPathComponent("celltunnelctl").path
-  let macBuildDir = xcodeConfigurationBuildDirectory(
+func macBuildArtifactPaths(configuration: String, developerID: Bool) -> (agent: URL, provider: URL)
+{
+  let app = xcodeConfigurationBuildDirectory(
     configuration: configuration,
     platformName: macOSPlatformName
-  )
-  let agentPath = macBuildDir.appendingPathComponent("CellTunnelAgent").path
-  let extensionPath = macBuildDir.appendingPathComponent("CellTunnelTunnelProvider.appex").path
+  ).appendingPathComponent(agentAppBundleName)
+  let agent = app.appendingPathComponent("Contents/MacOS").appendingPathComponent(agentBinaryName)
+  let provider =
+    developerID
+    ? app.appendingPathComponent(
+      "Contents/Library/SystemExtensions/\(tunnelProviderBundleIdentifier).systemextension")
+    : app.appendingPathComponent("Contents/PlugIns/CellTunnelTunnelProvider.appex")
+  return (agent, provider)
+}
+
+private func printBuildArtifactFingerprints(target: BuildTarget, configuration: String) throws {
+  let ctlPath = productsDirectory.appendingPathComponent("celltunnelctl").path
+  let paths = macBuildArtifactPaths(
+    configuration: configuration,
+    developerID: ProcessInfo.processInfo.environment["TUIST_DEVELOPER_ID_SIGNING"] == "1")
   buildDispatchLogger.notice(
     """
     build artifacts target=\(target.rawValue, privacy: .public) \
@@ -265,9 +278,10 @@ private func printBuildArtifactFingerprints(target: BuildTarget, configuration: 
   )
   try printArtifactFingerprint(label: "celltunnelctl", path: ctlPath)
   if target == .daemon || target == .mac || target == .all {
-    try printArtifactFingerprint(label: "CellTunnelAgent", path: agentPath)
+    try printArtifactFingerprint(label: "CellTunnelAgent", path: paths.agent.path)
   }
   if target == .mac || target == .all {
+    let extensionPath = paths.provider.path
     if fileManager.fileExists(atPath: extensionPath) {
       buildDispatchLogger.notice(
         "build artifact present label=CellTunnelTunnelProvider path=\(extensionPath, privacy: .public)"
