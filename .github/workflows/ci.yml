@@ -26,7 +26,8 @@ jobs:
       fetch-depth: "0"
       # WireGuardKitGo runs `go env GOROOT` before it builds libwg-go.a.
       # Its Makefile adds /opt/homebrew/bin to PATH to find Go.
-      brew-packages: go
+      # Fastlane uses the runner's Ruby, which links to OpenSSL 3.
+      brew-packages: go openssl@3
       # Run the signed release stages inside Verify, on the machine whose
       # compilation cache the verify build just filled, so a pull request takes one
       # macOS slot instead of racing a second workflow for another. release.yml
