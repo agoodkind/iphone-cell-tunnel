@@ -27,11 +27,7 @@ jobs:
   release:
     uses: agoodkind/swift-makefile/.github/workflows/_release.yml@main
     with:
-      # The release links WireGuardKitGo exactly as CI does, and that target builds
-      # a Go c-archive through its own Makefile whose goroot prepare step fails
-      # unless `go env GOROOT` resolves. The macos-26 runner does not put Go on the
-      # build PATH. ci.yml already installs it for the same reason; without the same
-      # line here the release build fails at `[ -n "" ]` in the bridge's prepare step.
+      # The release build also needs Go to compile WireGuardKitGo.
       brew-packages: go
       # Without this the shared pipeline treats a merge as manual, resolves the release
       # as not enabled, and skips every job, which is why this repo has run the workflow

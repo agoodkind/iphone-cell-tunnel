@@ -23,15 +23,11 @@ jobs:
   swift:
     uses: agoodkind/swift-makefile/.github/workflows/_ci.yml@main
     with:
-      runner: macos-26
       fetch-depth: "0"
-      # The vendored wireguard-apple WireGuardKitGo target builds a Go c-archive
-      # (libwg-go.a) through its own Makefile, whose goroot prepare step fails
-      # unless `go env GOROOT` resolves. The macos-26 runner does not put Go on the
-      # build PATH, so install it through brew; the WireGuardKitGo Makefile already
-      # adds /opt/homebrew/bin to PATH, which is where brew installs go. The shared
-      # required jobs and the signed macOS build all link WireGuardKitGo.
-      brew-packages: go
+      # WireGuardKitGo runs `go env GOROOT` before it builds libwg-go.a.
+      # Its Makefile adds /opt/homebrew/bin to PATH to find Go.
+      # Fastlane uses the runner's Ruby, which links to OpenSSL 3.
+      brew-packages: go openssl@3
       # Run the signed release stages inside Verify, on the machine whose
       # compilation cache the verify build just filled, so a pull request takes one
       # macOS slot instead of racing a second workflow for another. release.yml
