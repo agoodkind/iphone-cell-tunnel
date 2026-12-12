@@ -4,13 +4,6 @@ on:
   pull_request:
     branches:
       - main
-  # A merge to main still triggers this workflow so the required checks report on
-  # the default branch, and the shared workflow skips every compiling job there.
-  # The release build owns the only compile on main and writes the compile cache
-  # that later pull requests restore.
-  push:
-    branches:
-      - main
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
