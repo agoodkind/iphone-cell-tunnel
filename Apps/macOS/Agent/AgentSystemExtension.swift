@@ -37,6 +37,11 @@ enum AgentSystemExtension {
   static func activateIfNeeded(identifier: String) async throws {
     #if CELL_TUNNEL_SYSTEM_EXTENSION
       let delegate = ActivationDelegate()
+      defer {
+        withExtendedLifetime(delegate) {
+          // The request references its delegate weakly. Keep it alive until the caller resumes.
+        }
+      }
       try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
           delegate.submitRequest(identifier: identifier, continuation: continuation)
@@ -68,21 +73,14 @@ enum AgentSystemExtension {
   {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Error>?
-    /// A request holds its delegate weakly, so once the submitting call returns
-    /// nothing else refers to this object and macOS would report the outcome to a
-    /// deallocated delegate, leaving the caller suspended forever. Holding itself
-    /// until a callback resumes the caller is what keeps the outcome deliverable.
-    private var pendingSelf: ActivationDelegate?
 
-    /// Retains this delegate, submits the request, and leaves the caller suspended
-    /// until macOS answers.
+    /// Submits the request and saves the continuation for the callback.
     func submitRequest(
       identifier: String,
       continuation: CheckedContinuation<Void, Error>
     ) {
       lock.lock()
       self.continuation = continuation
-      pendingSelf = self
       lock.unlock()
 
       let request = OSSystemExtensionRequest.activationRequest(
@@ -156,7 +154,6 @@ enum AgentSystemExtension {
       lock.lock()
       let pending = continuation
       continuation = nil
-      pendingSelf = nil
       lock.unlock()
 
       guard let pending else {
