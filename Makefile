@@ -83,7 +83,7 @@ SWIFT_RUN_CMD ?= printf 'run: use a named target (%s)\n' '$(SWIFT_NAMED_RUN_HINT
 # produce that file. Break the bootstrap cycle by rendering the generated config first
 # through xcconfig-generate-config, which runs swift-mk render-batch and has no
 # CellTunnelCore dependency, then run the dev tool for the Tuist install and generate.
-SWIFT_GENERATE_CMD ?= $(MAKE) SWIFT_MK_SKIP_FETCH=1 xcconfig-generate-config && $(CELL_TUNNEL_DEV) generate
+SWIFT_GENERATE_CMD ?= $(MAKE) _SWIFT_MK_PROVISIONED=1 xcconfig-generate-config && $(CELL_TUNNEL_DEV) generate
 SWIFT_MK_DERIVED_DATA := $(CURDIR)/build/DerivedData
 # The engine derives and owns the coverage build from these normal inputs. The
 # prebuild builds the WireGuard bridge before each engine-driven xcodebuild.

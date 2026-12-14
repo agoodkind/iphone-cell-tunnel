@@ -221,6 +221,13 @@ let tunnelProviderEntitlements: Path =
   isDeveloperIdSigning
   ? "Apps/macOS/Entitlements/TunnelProvider.DeveloperID.entitlements"
   : "Apps/macOS/Entitlements/TunnelProvider.entitlements"
+
+// macOS looks up the system extension by bundle identifier. Set WRAPPER_NAME
+// so Xcode uses that directory for every file and keeps the Swift module name.
+let tunnelProviderProductNaming: SettingsDictionary =
+  isDeveloperIdSigning
+  ? ["WRAPPER_NAME": "$(PROVIDER_BUNDLE_ID).systemextension"]
+  : [:]
 // The agent signs from the matching entitlements variant, which carries the
 // system-extension form of the tunnel entitlement and the install permission
 // its Developer ID profile grants.
@@ -362,7 +369,9 @@ let project = Project(
         base: macNetworkExtensionSettings(
           appStoreProfile: "Managed AppStore CellTunnelTunnelProvider",
           developerIdProfile: "Managed DeveloperID CellTunnelTunnelProvider"
-        ).merging(tunnelProviderCompilationConditions) { _, new in new })
+        )
+        .merging(tunnelProviderCompilationConditions) { _, new in new }
+        .merging(tunnelProviderProductNaming) { _, new in new })
     ),
     .target(
       name: "CellTunnelPhoneTunnel",
