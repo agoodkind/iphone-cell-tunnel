@@ -15,6 +15,7 @@ permissions:
   actions: write
   # The engine's Verify job publishes one check run per stage.
   checks: write
+  statuses: write
   # The release stage attests and notarizes the artifacts it builds.
   id-token: write
   attestations: write
