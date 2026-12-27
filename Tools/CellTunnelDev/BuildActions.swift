@@ -29,23 +29,14 @@ func generateProject() throws {
   guard Toolchain.installDependencies(.tuist) == 0 else {
     throw ToolError.failure("toolchain install failed")
   }
-  // Under a live gate ancestor keep the make render path unchanged. With no ancestor
-  // (a decoupled build) render the generation templates in-process and run the
-  // generator directly, so the gated build spawns no swift-mk/make subprocess.
-  if GateProof.isCurrentlyGated() {
-    try run("make", ["xcconfig-generate-project"])
-  } else {
-    try renderGeneratedFiles()
-    guard Toolchain.generate(.tuist) == 0 else {
-      throw ToolError.failure("tuist generate failed")
-    }
+  guard Toolchain.generate(.tuist) == 0 else {
+    throw ToolError.failure("tuist generate failed")
   }
   try WireGuardPatch.normalizeWorkspace()
   try recordProjectGenerationFingerprint()
 }
 
-/// Render the project-generation templates in-process from the resolved xcconfig
-/// values, the decoupled replacement for `make xcconfig-generate-project`. The render
+/// Render the project-generation templates from the resolved xcconfig values. The render
 /// plans mirror the Makefile XCCONFIG_RENDER_PLANS: every `*.template` under each
 /// templates directory renders, with its `[[KEY]]` tokens substituted, to the
 /// same-named file minus `.template` under the output directory.
@@ -213,9 +204,7 @@ private func projectGenerationSourceFingerprint() throws -> String {
 
 func buildSwiftProduct(_ productName: String, receipt: GateReceipt? = nil) throws {
   // Route the celltunnelctl compile through the engine SwiftPM chokepoint so it takes
-  // the per-worktree build lock and the engine's cache arguments. A receipt authorizes
-  // the decoupled path (no make ancestor); without one the make-path GateProof check
-  // runs, which refuses a compile outside a live gate.
+  // the per-worktree build lock and the engine's cache arguments.
   let request = SwiftPM.Request(packagePath: repoRoot.path, product: productName)
   let status = receipt.map { SwiftPM.build(request, receipt: $0) } ?? SwiftPM.build(request)
   guard status == 0 else {
@@ -284,11 +273,8 @@ func buildScheme(
     extraSettings: settings,
     extraArguments: xcodebuildOptions + xcodeBuildCacheArguments(.enabled)
   )
-  // A receipt routes the product compile through the capability path, which a
-  // decoupled build with no make ancestor uses: GatedBuild.run mints the receipt
-  // only after the hard gate passes, so Toolchain.build(_:receipt:) skips the
-  // GateProof ancestry check the make path keeps. Without a receipt the compile
-  // takes the GateProof make path, refused unless a live gate ancestor exists.
+  // GatedBuild.run supplies a receipt after lint passes. The compile command has no
+  // receipt because its caller runs lint.
   let status: Int32
   if action == "analyze" {
     status = Toolchain.analyze(request)
@@ -447,8 +433,7 @@ func selectedPhoneDeviceIdentifier() throws -> String {
   return phone.identifier
 }
 func testProject() throws {
-  // The engine make-path SwiftPM.test runs the GateProof check itself, so this routes
-  // the test run through the chokepoint (lock, cache, gate) instead of spawning `swift`.
+  // SwiftPM.test takes the build lock and applies the engine's cache arguments.
   let status = SwiftPM.test(
     SwiftPM.TestRequest(package: SwiftPM.Request(packagePath: repoRoot.path)))
   guard status == 0 else {

@@ -27,6 +27,8 @@ private let helpText = """
     build       Run lint, then build the named target.
                 Targets: daemon|mac|iphone-simulator|iphone-device|all
                 Bare `build` with no target prints this and exits non-zero.
+    compile     Compile the named target without lint. The Makefile runs this
+                after lint passes. Use `build` or a make target instead.
     activate    Install, register, and launch the requested target from built products.
                 Pass --port <listener-port> to override the iPhone relay listener port at launch.
     install-mac Copy the built CellTunnelAgent.app into /Applications/CellTunnel and launch it
@@ -101,9 +103,9 @@ func parseConfiguration(command: String) throws -> String {
   return arguments.first ?? "Debug"
 }
 
-func parseBuildTarget() throws -> (BuildTarget, String) {
+func parseBuildTarget(command: String) throws -> (BuildTarget, String) {
   let arguments = Array(CommandLine.arguments.dropFirst(programAndCommandArgumentCount))
-  let usage = "usage: build <\(buildTargetUsage)> [Debug|Release]"
+  let usage = "usage: \(command) <\(buildTargetUsage)> [Debug|Release]"
   guard let raw = arguments.first else {
     throw ToolError.usage(usage)
   }
@@ -219,8 +221,12 @@ func runCoreCommand(_ command: String) throws -> Bool {
     try buildWireGuardGoBridge()
     return true
   case "build":
-    let (target, configuration) = try parseBuildTarget()
+    let (target, configuration) = try parseBuildTarget(command: command)
     try buildProject(target: target, configuration: configuration)
+    return true
+  case "compile":
+    let (target, configuration) = try parseBuildTarget(command: command)
+    try compileProject(target: target, configuration: configuration)
     return true
   case "activate":
     let options = try parseActivation(command: command)

@@ -38,7 +38,7 @@ jobs:
       # that no longer matches what the build writes fails here rather than after a
       # release is already public.
       notarize-pattern: "*.dmg"
-      # Sign every product in one Verify job. SWIFT_VERIFY_BUILD_CMD (`build all`)
+      # Sign every product in one Verify job. SWIFT_VERIFY_BUILD_CMD (`compile all`)
       # builds the Mac agent and tunnel, the Catalyst app, the iPhone simulator app,
       # the iPhone device app, and the daemon. These targets carry App Groups and
       # Network Extension entitlements, so each needs a provisioning profile. The CI

@@ -39,14 +39,32 @@ struct WireGuardPatchTests {
         "GIT_CONFIG_GLOBAL": "/dev/null",
       ]
     )
-    #expect(result.status == 0, "git failed: \(result.stderr)")
+    try #require(result.status == 0, "git failed: \(result.stderr)")
     return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func removeTemporaryDirectory(_ directory: URL) {
+    #expect(throws: Never.self, "could not remove \(directory.path)") {
+      try FileManager.default.removeItem(at: directory)
+    }
+  }
+
+  private func writeGeneratedDirectories(in output: URL) throws {
+    for generatedDirectory in [".build", "Derived", "WireGuardKit.xcodeproj"] {
+      let directoryURL = output.appendingPathComponent(generatedDirectory, isDirectory: true)
+      try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+      try "generated\n".write(
+        to: directoryURL.appendingPathComponent("artifact.txt"),
+        atomically: true,
+        encoding: .utf8
+      )
+    }
   }
 
   @Test("replays patch series and verifies expected tree")
   func replaysPatchSeriesAndVerifiesTree() throws {
     let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    defer { removeTemporaryDirectory(root) }
 
     let upstream = root.appendingPathComponent("upstream", isDirectory: true)
     try FileManager.default.createDirectory(at: upstream, withIntermediateDirectories: true)
@@ -65,7 +83,8 @@ struct WireGuardPatchTests {
     let diff = try runGit(["diff", baseCommit, "HEAD"], in: upstream) + "\n"
 
     let patchesDirectory = root.appendingPathComponent("patches", isDirectory: true)
-    let seriesDirectory = patchesDirectory.appendingPathComponent("wireguard-apple", isDirectory: true)
+    let seriesDirectory = patchesDirectory.appendingPathComponent(
+      "wireguard-apple", isDirectory: true)
     try FileManager.default.createDirectory(at: seriesDirectory, withIntermediateDirectories: true)
     let patchFile = seriesDirectory.appendingPathComponent("0001-test.patch")
     try diff.write(to: patchFile, atomically: true, encoding: .utf8)
@@ -107,15 +126,7 @@ struct WireGuardPatchTests {
     // Tuist and SwiftPM generate these directories inside the local package
     // checkout after materialization; tree verification must ignore them so
     // subsequent prebuild checks do not wipe WireGuardKit.xcodeproj.
-    for generatedDirectory in [".build", "Derived", "WireGuardKit.xcodeproj"] {
-      let directoryURL = output.appendingPathComponent(generatedDirectory, isDirectory: true)
-      try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-      try "generated\n".write(
-        to: directoryURL.appendingPathComponent("artifact.txt"),
-        atomically: true,
-        encoding: .utf8
-      )
-    }
+    try writeGeneratedDirectories(in: output)
     #expect(try WireGuardPatch.computeDirectoryTree(at: output) == expectedTree)
 
     // Modifying a verified source file must invalidate the tree hash.
@@ -127,10 +138,11 @@ struct WireGuardPatchTests {
   @Test("rejects mismatched patch checksum")
   func rejectsMismatchedChecksum() throws {
     let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    defer { removeTemporaryDirectory(root) }
 
     let patchesDirectory = root.appendingPathComponent("patches", isDirectory: true)
-    let seriesDirectory = patchesDirectory.appendingPathComponent("wireguard-apple", isDirectory: true)
+    let seriesDirectory = patchesDirectory.appendingPathComponent(
+      "wireguard-apple", isDirectory: true)
     try FileManager.default.createDirectory(at: seriesDirectory, withIntermediateDirectories: true)
     try "not matching\n".write(
       to: seriesDirectory.appendingPathComponent("0001-bad.patch"),
