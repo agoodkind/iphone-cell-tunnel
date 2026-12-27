@@ -15,8 +15,8 @@ CELL_TUNNEL_DEV := swift Tools/cell-tunnel-dev.swift
 # command-line tool they inspect a running relay with. One image rather than three
 # archives means one download installs a working set, and it gives the post-publish
 # smoke a single asset to fetch and run.
-SWIFT_MK_RELEASE_BUILD_CMD := $(CELL_TUNNEL_DEV) build mac Release \
-	&& $(CELL_TUNNEL_DEV) build mac-catalyst Release \
+SWIFT_MK_RELEASE_BUILD_CMD := $(CELL_TUNNEL_DEV) compile mac Release \
+	&& $(CELL_TUNNEL_DEV) compile mac-catalyst Release \
 	&& $(CELL_TUNNEL_DEV) package Release
 
 SWIFT_MK_MODULES := swift-build.mk xcconfig.mk swift-release.mk
@@ -68,12 +68,13 @@ XCCONFIG_EXPORTED_VARS := \
 	GIT_BRANCH
 
 # Named Make targets alias into CellTunnelDev. Engine `make build` compiles every
-# platform through CellTunnelDev `build all`. Prefer a named alias when you want
+# platform through CellTunnelDev `compile all` after swift-mk runs lint. A named
+# alias calls `build`, which runs lint itself. Prefer a named alias when you want
 # one platform. Do not nest `$(MAKE) build-*` inside SWIFT_BUILD_CMD: swift.mk
 # exports that command into child environments.
 SWIFT_NAMED_RUN_HINT := use make run-catalyst|run-iphone|run-iphone-sim
-SWIFT_BUILD_CMD ?= $(CELL_TUNNEL_DEV) build all $(CONFIG)
-SWIFT_VERIFY_BUILD_CMD ?= $(CELL_TUNNEL_DEV) build all $(CONFIG)
+SWIFT_BUILD_CMD ?= $(CELL_TUNNEL_DEV) compile all $(CONFIG)
+SWIFT_VERIFY_BUILD_CMD ?= $(CELL_TUNNEL_DEV) compile all $(CONFIG)
 SWIFT_TEST_CMD ?= $(CELL_TUNNEL_DEV) test
 SWIFT_RUN_CMD ?= printf 'run: use a named target (%s)\n' '$(SWIFT_NAMED_RUN_HINT)'; exit 1
 # The dev tool's `generate` installs Tuist dependencies and renders the project; it is

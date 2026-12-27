@@ -32,41 +32,29 @@ func buildProject(target: BuildTarget, configuration: String) throws {
   try buildProjects(targets: [target], configuration: configuration)
 }
 
-/// Build one or more targets. A decoupled multi-target build, the way
-/// `clean-reinstall` builds the Mac agent and the iPhone app, runs every target's
-/// compile under a single `GatedBuild.run` so one hard gate authorizes them all.
-///
-/// Two authorized paths to the same compile. Under `make` (or the deadcode coverage
-/// sub-build that `make check` shells), a live swift-mk gate ancestor authorizes
-/// Toolchain.build through GateProof, so run the existing prologue-then-compile flow
-/// unchanged. With no such ancestor (a direct `cell-tunnel-dev build`), run swift-mk's
-/// hard lint gate in-process through GatedBuild.run and compile with the minted
-/// receipt. Routing on the gate probe keeps the make path byte-identical and stops
-/// the in-make coverage sub-build from re-entering the gate.
+/// Run lint once, then build every target.
 func buildProjects(targets: [BuildTarget], configuration: String) throws {
-  if GateProof.isCurrentlyGated() {
-    try runBuildPrologue()
-    try buildCLI()
-    for target in targets {
-      try buildTargets(target: target, configuration: configuration, receipt: nil)
-    }
-  } else {
-    try buildDecoupled(targets: targets, configuration: configuration)
-  }
-
+  try buildDecoupled(targets: targets, configuration: configuration)
   for target in targets {
     try printBuildArtifactFingerprints(target: target, configuration: configuration)
   }
 }
 
+/// Compile one target without lint. `swift-mk build` runs lint before this command, and
+/// release runners do not install the lint tools.
+func compileProject(target: BuildTarget, configuration: String) throws {
+  try runBuildPrologue()
+  try buildCLI()
+  try buildTargets(target: target, configuration: configuration, receipt: nil)
+  try printBuildArtifactFingerprints(target: target, configuration: configuration)
+}
+
 // MARK: - Decoupled gated build
 
-/// Build with no `make`/`swift-mk` ancestor by running swift-mk's hard lint gate
-/// in-process, then compiling under the receipt the gate mints. The generation step the
-/// make prologue runs becomes a gate hook so it runs inside the gate, the celltunnelctl
-/// CLI compiles inside the compile closure under the receipt, and the WireGuard Go
-/// bridge builds there too, after the gate passes and before the xcodebuild graph that
-/// links it.
+/// Run swift-mk's hard lint gate in-process, then compile with the receipt it returns.
+/// The gate generates the project before it runs lint. After lint passes, the compile
+/// closure builds the celltunnelctl CLI, the WireGuard Go bridge, and then the
+/// xcodebuild graph that links the bridge.
 private func buildDecoupled(targets: [BuildTarget], configuration: String) throws {
   let names = targets.map(\.rawValue).joined(separator: ",")
   buildDispatchLogger.notice(
@@ -75,13 +63,11 @@ private func buildDecoupled(targets: [BuildTarget], configuration: String) throw
     configuration=\(configuration, privacy: .public)
     """
   )
-  // The dead-code gate reads the index store from SWIFT_MK_DERIVED_DATA; the make
-  // layer exports it, so the decoupled path sets the same path the build writes to.
+  // The dead-code gate reads the index store from SWIFT_MK_DERIVED_DATA.
   setenv("SWIFT_MK_DERIVED_DATA", derivedDataDirectory.path, 1)
-  // The decoupled gate runs swift-mk's dead-code coverage-completeness check, which
-  // needs the engine's Xcode coverage build to index the app sources (Apps/ targets are
-  // not SwiftPM targets). The make path gets these from swift.mk's exports; with no make
-  // ancestor, set them here, mirroring the Makefile's SWIFT_XCODE_* declarations.
+  // The gate's dead-code check uses an Xcode build to index the app sources, because
+  // the Apps/ targets are not SwiftPM targets. A direct run does not have the Makefile's
+  // exports. Use the same values as the Makefile's SWIFT_XCODE_* declarations.
   setenv("SWIFT_MK_XCODE_BUILD", "1", 1)
   setenv("SWIFT_XCODE_WORKSPACE", "CellTunnel.xcworkspace", 1)
   setenv("SWIFT_XCODE_GENERATOR", Toolchain.Generator.tuist.rawValue, 1)
@@ -141,8 +127,7 @@ private func decoupledCompile(
   }
 }
 
-/// Compile every scheme for a build target. A non-nil receipt routes each scheme
-/// through the in-process capability path; nil keeps the GateProof make path.
+/// Compile every scheme for a build target.
 func buildTargets(target: BuildTarget, configuration: String, receipt: GateReceipt?) throws {
   // Code-signing identity, team, and style come from swift-mk, which exports an
   // XCODE_XCCONFIG_FILE override that wins over Tuist's per-target
@@ -179,9 +164,7 @@ func buildTargets(target: BuildTarget, configuration: String, receipt: GateRecei
 private func runBuildPrologue() throws {
   buildDispatchLogger.notice("build prologue starting generate, wireguard go bridge")
   try generateProject()
-  // Build the WireGuard Go bridge before any xcodebuild target. Every build
-  // target routes through this prologue, so no target path can skip it, and the
-  // library exists before WireGuardKit's WireGuardKitGo target links it.
+  // WireGuardKit's WireGuardKitGo target links this library during xcodebuild.
   try buildWireGuardGoBridge()
 }
 
