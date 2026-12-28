@@ -4,7 +4,7 @@ Cell Tunnel routes a Mac's internet traffic through an iPhone's native cellular 
 
 ## Build
 
-`make help` lists engine targets, then the named Cell Tunnel targets.
+`make help` lists the Cell Tunnel commands and shared Swift targets.
 
 `make build` and `make build-all` compile every platform through CellTunnelDev.
 
@@ -33,15 +33,13 @@ Extension capabilities needs an App Store Connect API key, supplied through
 start. The `.p8` key lives outside the repo. With no key set, the build falls back
 to the interactive Xcode account.
 
-The macOS targets sign from `Config/local.xcconfig` (`DEVELOPMENT_TEAM`,
-`CODE_SIGN_IDENTITY`, `CODE_SIGN_STYLE`).
+Set `DEVELOPMENT_TEAM` in the shell environment before running `make build`.
+Local builds use Apple Development with automatic signing.
+[Config/local.xcconfig.example](Config/local.xcconfig.example) shows the optional local overrides.
 
-Continuous integration signs differently, because its runners are not registered
-devices and development provisioning requires one. `make ci-provision` runs fastlane
-to create or renew one App Store distribution profile per target through the App Store
-Connect API key, and the build signs manually against those profiles. `Project.swift`
-pins each profile by name when `TUIST_DEVELOPER_ID_SIGNING` is set. See
-[fastlane/Fastfile](fastlane/Fastfile).
+The CI certificate file must contain both Apple Distribution and Developer ID Application identities.
+Store the file and its password in `APPLE_DEVELOPER_ID_P12_BASE64` and `APPLE_DEVELOPER_ID_P12_PASSWORD`.
+The [Fastlane lane](fastlane/Fastfile) creates App Store profiles for verification and Developer ID profiles for release.
 
 ## Install and run
 

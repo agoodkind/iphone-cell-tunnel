@@ -298,6 +298,7 @@ func capture(
   environment: [String: String] = [:],
   workingDirectory: URL = repoRoot,
   echoOutput: Bool = true,
+  streamErrors: Bool = false,
   processRegistry: ProcessRegistry? = nil
 ) throws -> CommandResult {
   logger.debug("capture executable=\(executable, privacy: .public)")
@@ -310,7 +311,9 @@ func capture(
 
   let outputPipe = Pipe()
   process.standardOutput = outputPipe
-  process.standardError = outputPipe
+  if !streamErrors {
+    process.standardError = outputPipe
+  }
 
   let collected = ConcurrentDataBuffer()
   let readQueue = DispatchQueue(label: "celltunnel.capture.\(executable)")

@@ -9,7 +9,6 @@
 import CellTunnelLog
 import CryptoKit
 import Foundation
-import SwiftMkCore
 
 private let patchLogger = CellTunnelLog.logger(category: .build)
 private let gitObjectIDLength = 40
@@ -305,10 +304,11 @@ enum WireGuardPatch {
       try fileManager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
       _ = try git(["init", "--bare", "--quiet", bareCache.path])
     }
-    let commitCheck = gitResult([
+    let commitCheck = try gitResult([
       "-C", bareCache.path, "cat-file", "-e", "\(source.upstreamCommit)^{commit}",
     ])
     if commitCheck.status != 0 {
+      printToolOutput("git cat-file exited \(commitCheck.status). \(commitCheck.output)")
       let remoteURL = upstreamURLOverride ?? "https://github.com/\(source.upstreamRepository).git"
       patchLogger.notice(
         "fetching upstream wireguard-apple commit=\(source.upstreamCommit, privacy: .public)"
@@ -401,18 +401,18 @@ enum WireGuardPatch {
     _ arguments: [String],
     environment: [String: String] = [:]
   ) throws -> String {
-    let result = gitResult(arguments, environment: environment)
+    let result = try gitResult(arguments, environment: environment)
     guard result.status == 0 else {
       throw ToolError.failure(
-        "git \(arguments.joined(separator: " ")) failed (\(result.status)): \(result.stderr)")
+        "git \(arguments.joined(separator: " ")) failed (\(result.status)): \(result.output)")
     }
-    return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private static func gitResult(
     _ arguments: [String],
     environment: [String: String] = [:]
-  ) -> Shell.Result {
+  ) throws -> CommandResult {
     let subcommand = arguments.first ?? ""
     patchLogger.debug("running git subcommand=\(subcommand, privacy: .public)")
     var overrides = environment
@@ -421,6 +421,7 @@ enum WireGuardPatch {
     overrides["GIT_CONFIG_GLOBAL"] = "/dev/null"
     overrides["GIT_NO_REPLACE_OBJECTS"] = "1"
     overrides["GIT_TERMINAL_PROMPT"] = "0"
-    return Shell.run("git", arguments, environment: overrides)
+    return try capture(
+      "git", arguments, environment: overrides, echoOutput: false, streamErrors: true)
   }
 }

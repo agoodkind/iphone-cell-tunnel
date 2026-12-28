@@ -21,7 +21,7 @@ screen with idb.
 
 This file is the map, not the source of truth. The source of truth is the code and the live tooling; find current behavior by querying them, not by trusting prose (including this file).
 
-- **Commands:** `make help` lists engine targets from swift-makefile, then the project targets declared under `help::` in the Makefile (printf only, no CellTunnelDev build). Named Make targets (`build-mac`, `relay-up`, ...) route into that tool. Start there.
+- **Commands:** Run `make help` to list Cell Tunnel and engine targets.
 - **Operational and diagnostic actions are Swift, never shell.** Every project operation is a subcommand of the `CellTunnelDev` CLI in `Tools/CellTunnelDev/`, invoked as `swift Tools/cell-tunnel-dev.swift <command>` (run it with no args for the full list). Reading iPhone logs, browsing for the relay, bringing the tunnel up, collecting the device unified log: all are commands there. Shell scripts are banned in this repo. If an operation you need is missing, add a Swift subcommand modeled on an existing one (for example `iphone-logs`), make `make lint` pass, then use it. Do not hand-author throwaway shell pipelines.
 - **`celltunnelctl` is the agent client; query it for the current command set.** Use the `CellTunnelDev` `relay-*` commands (`relay-up --config <path>`, `relay-status`, `relay-reload --config <path>`, `relay-down`) for tunnel operations, which poll the agent until it reports the outcome rather than reading one snapshot and guessing. `celltunnelctl --help` lists the raw client commands, and the agent-owned config library lives behind `celltunnelctl configs`.
 - **Logs are mandatory evidence. Run them; never infer behavior from a grep snippet or from prose (including this file).** Reading a few source lines and reasoning from them is the documented failure mode here. The only valid basis for a claim about agent, tunnel, relay, route, or phone behavior is live tool output. Two log commands, both sanctioned and both runnable from this environment:
@@ -65,7 +65,7 @@ See `docs/architecture.md` ("User interface", "Path selection") for how the app 
 
 ## Configuration source of truth
 
-`Config/Constants.xcconfig` holds bundle identifiers, mach service name, executable name, and app group. `Config/local.xcconfig` (gitignored) holds `DEVELOPMENT_TEAM`, `CODE_SIGN_IDENTITY`, and `CODE_SIGN_STYLE`. Copy `Config/local.xcconfig.example` to seed it. `Config/debug.xcconfig` and `Config/release.xcconfig` include both. iOS device signing reads an App Store Connect API key from `Config/local.signing.env` (gitignored); copy `Config/local.signing.env.example` to seed it.
+`Config/Constants.xcconfig` holds bundle identifiers, mach service name, executable name, and app group. Set `DEVELOPMENT_TEAM` in the shell. The optional `Config/local.xcconfig` can override local signing settings. `Config/debug.xcconfig` and `Config/release.xcconfig` include both. iOS device signing reads an App Store Connect API key from `Config/local.signing.env` (gitignored); copy `Config/local.signing.env.example` to seed it.
 
 Targets reference the xcconfig values rather than literal identifiers. A make target renders the generated config from those values, and the render runs again at build time so the generated files survive project regeneration. Do not edit generated config by hand; change the xcconfig values.
 
@@ -102,7 +102,7 @@ The shared lint, format, baseline, analyze, audit, update, and fetch policy come
 ## General rules
 
 - The `Makefile` and `bootstrap.mk` are the canonical `swift-makefile` consumer interface.
-- `SWIFT_MK_DEV_DIR` makes `bootstrap.mk` fetch from a local `swift-makefile` checkout instead of GitHub.
+- `SWIFT_MK_DEV_DIR` builds the engine from a local checkout.
 - Project-specific build, generation, test, device, signing, and notarization workflows live in Swift under `Tools/`.
 - Do not commit `Config/local.xcconfig`, secrets, certificates, WireGuard private keys, P12 passwords, or notary credentials.
 - Do not weaken lint, audit, analyzer, signing, or verification gates.
@@ -120,3 +120,11 @@ The shared lint, format, baseline, analyze, audit, update, and fetch policy come
 - `RouteGate` also gates DNS by the link state. The config's `DNS =` servers are published as the system resolver (with `matchDomains` covering all queries) only while the iPhone link is up, and withdrawn when it drops, so an all-traffic config resolves names over the tunnel and reverts to the Mac's own resolver on link loss. When verifying an all-traffic config, check `scutil --dns` shows the tunnel resolver while the link is up and the normal resolver after a link drop or `relay-down`. A tunnel resolver that is reachable only over the tunnel is the reason DNS must be gated, not static.
 - Before claiming traffic uses cellular, capture iPhone-side evidence showing `interface: pdp_ip0` and `uses cell`, plus app logs showing `cellular wireguard udp` send and receive activity. A successful Mac `curl` alone is not cellular proof.
 - After a failed or interrupted route test, run `Products/celltunnelctl stop`, verify `Products/celltunnelctl status` reports `running=false`, and verify the scoped routes no longer point at the old `utun` interface before retrying.
+
+<!-- swift-mk:begin -->
+## Build in a new worktree
+
+1. Run `make build` in the Swift project directory.
+2. If the build reports a missing setting, set it in the shell environment and rerun the command.
+3. Do not edit the [Makefile](Makefile) or skip lint to work around a missing setting.
+<!-- swift-mk:end -->

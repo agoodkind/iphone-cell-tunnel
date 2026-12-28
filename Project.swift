@@ -21,14 +21,8 @@ let macOSDeploymentTarget = DeploymentTargets.macOS("26.0")
 let debug = Configuration.debug(name: "Debug", xcconfig: "Config/debug.xcconfig")
 let release = Configuration.release(name: "Release", xcconfig: "Config/release.xcconfig")
 
-// Tuist evaluates this manifest in a separate process and forwards only TUIST_*
-// variables to it, reachable through the Environment API; a raw host variable such
-// as PROVISIONING_PROFILE_SPECIFIER is never visible here. ci.yml sets
-// TUIST_DISTRIBUTION_SIGNING=1 for the signed CI build; iphone's Makefile sets
-// TUIST_DEVELOPER_ID_SIGNING=1 for the release build, where the engine installed
-// the Developer ID provisioning profiles. Both stay unset for the dead-code
-// coverage build and for local builds. Developer ID wins when both are set,
-// because only the release path installs the profiles that mode pins.
+// CI verifies with Apple Distribution and packages the release with Developer ID.
+// The release step also inherits the verification flag during a pull request.
 let isDeveloperIdSigning = Environment.developerIdSigning.getBoolean(default: false)
 let isDistributionSigning =
   !isDeveloperIdSigning && Environment.distributionSigning.getBoolean(default: false)
@@ -94,20 +88,8 @@ let macHardenedRuntimeSettings: SettingsDictionary = [
   "REGISTER_APP_GROUPS": "YES",
 ]
 
-// How each signable target signs, in three modes. The CI build (isDistributionSigning,
-// set by ci.yml) signs manually with an Apple Distribution certificate and an App Store
-// provisioning profile pinned per target, because CI runs on machines that are not
-// registered devices and only App Store profiles, which carry no device list, work
-// there; fastlane creates and renews those profiles with the App Store Connect API key
-// (see fastlane/Fastfile). The release build (isDeveloperIdSigning, set by the
-// Makefile when the engine has installed the Developer ID profiles) signs manually
-// with the Developer ID Application certificate and a Developer ID profile pinned per
-// macOS NetworkExtension target, because a notarized download must not carry App
-// Store provisioning. Local builds sign with an Apple Development certificate and
-// automatic provisioning against the developer's registered machine. The Catalyst
-// slice needs the macOS-SDK identity set explicitly, because Tuist injects
-// CODE_SIGN_IDENTITY[sdk=macosx*] = "-" for it, which is more specific than the
-// generic key and would otherwise sign it ad-hoc.
+// Fastlane installs the profiles for both manual signing modes.
+// Catalyst needs an explicit macOS identity to override Tuist's SDK default.
 let developmentSigning: SettingsDictionary = [
   "CODE_SIGN_IDENTITY": "Apple Development",
   "CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development",
@@ -143,7 +125,7 @@ let phoneProvisioning: SettingsDictionary = {
     // The Catalyst slice carries App Groups, so manual signing needs its profile
     // pinned by name the way the two macOS NetworkExtension targets are.
     return [
-      "PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]": "CellTunnelPhone Tart Catalyst Direct"
+      "PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]": "Managed DeveloperID CellTunnelPhone Catalyst"
     ]
   }
   if isDistributionSigning {

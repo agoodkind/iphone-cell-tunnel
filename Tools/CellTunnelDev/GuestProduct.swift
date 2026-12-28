@@ -9,7 +9,6 @@
 import CellTunnelCore
 import CellTunnelLog
 import Foundation
-import SwiftMkCore
 
 // MARK: - Constants
 
@@ -19,7 +18,6 @@ private let guestSigningStyleDefault = "Automatic"
 private let guestSigningTeamKey = "SWIFT_MK_SIGN_TEAM"
 private let guestSigningIdentityKey = "SWIFT_MK_SIGN_IDENTITY"
 private let guestSigningStyleKey = "SWIFT_MK_SIGN_STYLE"
-private let guestRequireSigningKey = "SWIFT_MK_REQUIRE_SIGNING"
 private let phoneAppBundleName = "CellTunnelPhone.app"
 private let providerBundleName = "CellTunnelTunnelProvider.appex"
 private let providerBinaryName = "CellTunnelTunnelProvider"
@@ -69,9 +67,7 @@ func applyGuestSigningEnvironment() throws -> String {
   setenv(guestSigningTeamKey, team, 1)
   setenv(guestSigningIdentityKey, identity, 1)
   setenv(guestSigningStyleKey, style, 1)
-  // Requiring signing does not turn signing on; it stops the build before compiling
-  // when no team resolves, which turns a silently unusable bundle into an early failure.
-  setenv(guestRequireSigningKey, "1", 1)
+  setenv("DEVELOPMENT_TEAM", team, 1)
   guestProductLogger.notice("guest signing configured team=\(team, privacy: .public)")
   return team
 }
@@ -87,9 +83,6 @@ private func guestEnvironmentValue(_ key: String) -> String? {
 
 // MARK: - Building
 
-/// Build every target the guest runs. The three compile one after another inside a
-/// single call, because two builds in the same worktree collide on a locked build
-/// database, and each build leaves the other targets' products in place.
 func buildGuestProducts(configuration: String) throws {
   try buildProjects(
     targets: [.mac, .macCatalyst, .iphoneSimulator],
@@ -159,20 +152,7 @@ func verifyGuestProductSignatures(_ products: [GuestProduct], expectedTeam: Stri
     guard product.requiresTeamIdentifier else {
       continue
     }
-    // Read the signature through the engine's verification channel rather than
-    // spawning codesign here. It compares the reported team against the same
-    // signing inputs this run builds with, and logs the found and expected values
-    // when they disagree.
-    guard SigningVerification.verifyArtifacts(paths: [product.hostPath.path]) else {
-      throw ToolError.failure(
-        """
-        guest: the \(product.label) product at \(product.hostPath.path) is not signed \
-        for team \(expectedTeam); such a bundle launches normally and only fails later \
-        in the guest at the keychain with status -34018, so rebuild with \
-        \(guestSigningIdentityKey) and \(guestSigningTeamKey) set
-        """
-      )
-    }
+    try run(swiftMk, ["verify-signing", "artifacts", product.hostPath.path])
     printToolOutput("guest: \(product.label) signed for team \(expectedTeam)")
   }
 }

@@ -28,8 +28,17 @@ xcuserdata/
 # authoritative copy is installed into Xcode's profiles folder.
 /AppStore_*.mobileprovision
 /AppStore_*.provisionprofile
+/Direct_*.provisionprofile
 .superpowers/
 
 # Added by ggshield
 .cache_ggshield
 .cache_ggshield
+/.make/
+/.build/
+/.derived-data/
+/Config/local.xcconfig
+/.config/mise/conf.d/swift-mk.toml
+/*.xcworkspace
+/*.xcodeproj
+/Derived/

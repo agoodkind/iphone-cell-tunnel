@@ -1,5 +1,4 @@
-// Generated from Config/Constants.xcconfig by swift-mk render-batch.
-// Do not edit by hand. See Makefile + xcconfig.mk for the render pipeline.
+// Change Config/Constants.xcconfig and run make generate to update these values.
 
 import Foundation
 

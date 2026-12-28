@@ -24,11 +24,7 @@ private let helpText = """
   commands:
     help        Show this help text.
     generate    Install Tuist dependencies and generate CellTunnel.xcworkspace.
-    build       Run lint, then build the named target.
-                Targets: daemon|mac|iphone-simulator|iphone-device|all
-                Bare `build` with no target prints this and exits non-zero.
-    compile     Compile the named target without lint. The Makefile runs this
-                after lint passes. Use `build` or a make target instead.
+    compile     Compile a target for the Makefile. Use make build or make help.
     activate    Install, register, and launch the requested target from built products.
                 Pass --port <listener-port> to override the iPhone relay listener port at launch.
     install-mac Copy the built CellTunnelAgent.app into /Applications/CellTunnel and launch it
@@ -221,9 +217,7 @@ func runCoreCommand(_ command: String) throws -> Bool {
     try buildWireGuardGoBridge()
     return true
   case "build":
-    let (target, configuration) = try parseBuildTarget(command: command)
-    try buildProject(target: target, configuration: configuration)
-    return true
+    throw ToolError.usage("Use make build or a platform target from make help.")
   case "compile":
     let (target, configuration) = try parseBuildTarget(command: command)
     try compileProject(target: target, configuration: configuration)
@@ -248,10 +242,10 @@ func runCoreCommand(_ command: String) throws -> Bool {
     try testProject()
     return true
   case "lint":
-    try lintProject()
+    try run(swiftMk, ["make", "lint"])
     return true
   case "format":
-    try formatProject()
+    try run(swiftMk, ["make", "fmt"])
     return true
   case "clean":
     try cleanProject()
@@ -280,13 +274,12 @@ func runAuditCommand(_ command: String) throws -> Bool {
 
 func runDeviceCommand(_ command: String) throws -> Bool {
   switch command {
-  case "build-phone-device":
+  case "build-phone-device", "install-phone-device":
     let configuration = try parseConfiguration(command: command)
-    try buildPhoneDevice(configuration: configuration)
-    return true
-  case "install-phone-device":
-    let configuration = try parseConfiguration(command: command)
-    try installPhoneDevice(configuration: configuration)
+    try buildProjects(targets: [.iphoneDevice], configuration: configuration)
+    if command == "install-phone-device" {
+      try installBuiltPhoneDevice(configuration: configuration)
+    }
     return true
   case "launch-phone-device":
     try launchPhoneDevice()
