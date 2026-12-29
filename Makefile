@@ -8,9 +8,11 @@ SWIFT_MK_REQUIRED_SETTINGS := DEVELOPMENT_TEAM
 
 export AGENT_MACH_SERVICE_NAME AGENT_LAUNCH_AGENT_PLIST_NAME AGENT_EXECUTABLE_NAME AGENT_APP_BUNDLE_NAME
 export AGENT_BUNDLE_ID PROVIDER_BUNDLE_ID APP_GROUP_ID
+ifeq ($(filter release-meta,$(MAKECMDGOALS)),)
 export MARKETING_VERSION ?= 0.0.0
 export CURRENT_PROJECT_VERSION ?= 0
 export RELEASE_TAG ?=
+endif
 export TUIST_MARKETING_VERSION := $(MARKETING_VERSION)
 export TUIST_CURRENT_PROJECT_VERSION := $(CURRENT_PROJECT_VERSION)
 
@@ -39,8 +41,6 @@ SWIFT_MK_BUILD_PRODUCTS += $(foreach sdk,iphoneos iphonesimulator maccatalyst,Pr
 
 SWIFT_MK_RELEASE_BUILD_CMD = $(CELL_TUNNEL_DEV) compile mac Release && $(CELL_TUNNEL_DEV) compile mac-catalyst Release && $(CELL_TUNNEL_DEV) package Release
 
-SWIFT_MK_BASE_URL := https://raw.githubusercontent.com/agoodkind/swift-makefile/agoodkind/engine-in-binary
-SWIFT_MK_RELEASE_TAG := 26.12.29-pre.202612290005+4612d52
 include bootstrap.mk
 
 .DEFAULT_GOAL := check
