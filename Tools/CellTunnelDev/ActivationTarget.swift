@@ -11,10 +11,3 @@ enum ActivationTarget: String, CaseIterable {
   case iphoneSimulator = "iphone-simulator"
   case macCatalyst = "mac-catalyst"
 }
-
-// MARK: - XcodeBuildCacheMode
-
-enum XcodeBuildCacheMode {
-  case disabled
-  case enabled
-}

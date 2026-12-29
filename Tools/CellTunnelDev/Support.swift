@@ -34,18 +34,8 @@ let autoCreatedSimulatorNamePrefix = "CellTunnelPhone Auto"
 
 let activationTargetUsage = ActivationTarget.allCases.map(\.rawValue).joined(separator: "|")
 
-func environmentArguments(_ key: String) -> [String] {
-  let environmentValue = ProcessInfo.processInfo.environment[key] ?? ""
-  return environmentValue.split(whereSeparator: \.isWhitespace).map(String.init)
-}
-
-func xcodeBuildCacheArguments(_ mode: XcodeBuildCacheMode) -> [String] {
-  switch mode {
-  case .enabled:
-    return environmentArguments("SWIFT_MK_XCODEBUILD_ARGS")
-  case .disabled:
-    return environmentArguments("SWIFT_MK_XCODEBUILD_NO_CACHE_ARGS")
-  }
+var swiftMk: String {
+  ProcessInfo.processInfo.environment["SWIFT_MK_BIN"] ?? ".make/swift-mk"
 }
 
 private let developmentTeamLocalConfigPath = repoRoot.appendingPathComponent(
@@ -104,15 +94,9 @@ private func developmentTeamFromLocalXcconfig() throws -> String? {
 private let signingEnvironmentLocalPath = repoRoot.appendingPathComponent(
   "Config/local.signing.env")
 
-// xcodebuild flags that authenticate automatic signing with an App Store Connect
-// API key, or an empty array when no key is configured. With no key the iOS
-// device build falls back to the interactive Xcode account, so this coexists with
-// GUI signing. Each value is read from the process environment first, then from
-// Config/local.signing.env (gitignored). The private key is supplied either as a
-// .p8 path in APPLE_NOTARY_KEY_PATH or as base64 in APPLE_NOTARY_KEY_BASE64, which
-// is written to a 0600 temp .p8. No key id, issuer id, key path, or key bytes are
-// ever logged.
-func appStoreConnectAuthArguments() throws -> [String] {
+// MARK: - App Store Connect
+
+func provisioningEnvironment() throws -> [String: String] {
   let keyID = signingEnvironmentValue("APPLE_NOTARY_KEY_ID")
   let issuerID = signingEnvironmentValue("APPLE_NOTARY_ISSUER_ID")
   guard let keyID, let issuerID else {
@@ -124,7 +108,7 @@ func appStoreConnectAuthArguments() throws -> [String] {
         """
       )
     }
-    return []
+    return [:]
   }
   guard let keyPath = try appStoreConnectKeyPath(keyID: keyID) else {
     printToolOutput(
@@ -133,13 +117,13 @@ func appStoreConnectAuthArguments() throws -> [String] {
       APPLE_NOTARY_KEY_PATH or APPLE_NOTARY_KEY_BASE64
       """
     )
-    return []
+    return [:]
   }
   printToolOutput("App Store Connect API key auth enabled for automatic signing")
   return [
-    "-authenticationKeyID", keyID,
-    "-authenticationKeyIssuerID", issuerID,
-    "-authenticationKeyPath", keyPath,
+    "SWIFT_MK_XCODE_KEY_ID": keyID,
+    "SWIFT_MK_XCODE_ISSUER_ID": issuerID,
+    "SWIFT_MK_XCODE_KEY_PATH": keyPath,
   ]
 }
 

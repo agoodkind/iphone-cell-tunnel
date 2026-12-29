@@ -9,7 +9,6 @@
 import CellTunnelCore
 import CellTunnelLog
 import Foundation
-import SwiftMkCore
 
 private let packageLogger = CellTunnelLog.logger(category: .build)
 
@@ -24,10 +23,6 @@ private let releaseDistributionDirectoryName = "dist"
 private let releaseStagingDirectoryName = "build/dmg"
 private let catalystProductsSuffix = "-maccatalyst"
 private let phoneAppBundleFileName = "CellTunnelPhone.app"
-
-/// Where the signing channel reads a locally configured identity from, matching every
-/// other signing path in this tool.
-private let localSigningConfigurationPaths = ["Config/local.xcconfig"]
 
 // MARK: - Package
 
@@ -56,7 +51,6 @@ func packageRelease(configuration: String) throws {
       "-volname", releaseDiskImageVolumeName,
       "-srcfolder", staging.path,
       "-format", "UDZO",
-      "-quiet",
       diskImage.path,
     ],
     failureMessage: "building the release disk image"
@@ -64,7 +58,7 @@ func packageRelease(configuration: String) throws {
   // Sign the image itself as well as what it carries. The notary service accepts a
   // submission only from a signed image, and the stapled ticket the smoke validates
   // attaches to that signature.
-  try sign(paths: [diskImage.path], mode: .dmg, describing: releaseDiskImageName)
+  try run(swiftMk, ["codesign-run", "--mode", "dmg", diskImage.path])
   packageLogger.notice(
     "release disk image built path=\(diskImage.path, privacy: .public)")
   printToolOutput("packaged \(diskImage.path)")
@@ -79,35 +73,8 @@ func packageRelease(configuration: String) throws {
 /// sign it; without an explicit signature the notary service rejects the image, and
 /// the release smoke refuses to run an unsigned candidate.
 private func prepareControlTool() throws {
-  try buildSwiftProduct(guestControlToolName)
-  try fileManager.createDirectory(at: productsDirectory, withIntermediateDirectories: true)
-  try installSwiftExecutable(productName: guestControlToolName, outputName: guestControlToolName)
   let tool = productsDirectory.appendingPathComponent(guestControlToolName)
-  try sign(paths: [tool.path], mode: .binary, describing: guestControlToolName)
-}
-
-// MARK: - Signing
-
-/// Sign through the engine's one signing channel, which resolves the identity from the
-/// same inputs the build-time override uses, applies the canonical flags for the kind
-/// of artifact, and verifies the result.
-private func sign(paths: [String], mode: Codesign.Mode, describing subject: String) throws {
-  guard
-    Codesign.run(
-      paths: paths,
-      mode: mode,
-      identifier: nil,
-      localXcconfigPaths: localSigningConfigurationPaths)
-  else {
-    throw ToolError.failure(
-      """
-      signing \(subject) failed; a notarized disk image needs every executable it \
-      carries signed, so packaging stops rather than producing an image the notary \
-      service will reject
-      """
-    )
-  }
-  packageLogger.notice("packaged artifact signed subject=\(subject, privacy: .public)")
+  try run(swiftMk, ["codesign-run", "--mode", "binary", tool.path])
 }
 
 // MARK: - Staging

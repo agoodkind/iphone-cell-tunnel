@@ -9,7 +9,6 @@
 import CellTunnelCore
 import CellTunnelLog
 import Foundation
-import SwiftMkCore
 
 enum BuildDispatch {}
 
@@ -28,16 +27,17 @@ enum BuildTarget: String, CaseIterable {
 
 let buildTargetUsage = BuildTarget.allCases.map(\.rawValue).joined(separator: "|")
 
-func buildProject(target: BuildTarget, configuration: String) throws {
-  try buildProjects(targets: [target], configuration: configuration)
-}
-
-/// Run lint once, then build every target.
+// Guest validation and reinstalls use the public Make targets.
 func buildProjects(targets: [BuildTarget], configuration: String) throws {
-  try buildDecoupled(targets: targets, configuration: configuration)
-  for target in targets {
-    try printBuildArtifactFingerprints(target: target, configuration: configuration)
+  let names = targets.map { target in
+    switch target {
+    case .iphoneDevice: return "build-iphone"
+    case .iphoneSimulator: return "build-iphone-sim"
+    case .macCatalyst: return "build-catalyst"
+    default: return "build-\(target.rawValue)"
+    }
   }
+  try run("make", names + ["CONFIG=\(configuration)"])
 }
 
 /// Compile one target without lint. `swift-mk build` runs lint before this command, and
@@ -45,119 +45,31 @@ func buildProjects(targets: [BuildTarget], configuration: String) throws {
 func compileProject(target: BuildTarget, configuration: String) throws {
   try runBuildPrologue()
   try buildCLI()
-  try buildTargets(target: target, configuration: configuration, receipt: nil)
+  try buildTargets(target: target, configuration: configuration)
   try printBuildArtifactFingerprints(target: target, configuration: configuration)
 }
 
-// MARK: - Decoupled gated build
+// MARK: - Platform builds
 
-/// Run swift-mk's hard lint gate in-process, then compile with the receipt it returns.
-/// The gate generates the project before it runs lint. After lint passes, the compile
-/// closure builds the celltunnelctl CLI, the WireGuard Go bridge, and then the
-/// xcodebuild graph that links the bridge.
-private func buildDecoupled(targets: [BuildTarget], configuration: String) throws {
-  let names = targets.map(\.rawValue).joined(separator: ",")
-  buildDispatchLogger.notice(
-    """
-    decoupled gated build targets=\(names, privacy: .public) \
-    configuration=\(configuration, privacy: .public)
-    """
-  )
-  // The dead-code gate reads the index store from SWIFT_MK_DERIVED_DATA.
-  setenv("SWIFT_MK_DERIVED_DATA", derivedDataDirectory.path, 1)
-  // The gate's dead-code check uses an Xcode build to index the app sources, because
-  // the Apps/ targets are not SwiftPM targets. A direct run does not have the Makefile's
-  // exports. Use the same values as the Makefile's SWIFT_XCODE_* declarations.
-  setenv("SWIFT_MK_XCODE_BUILD", "1", 1)
-  setenv("SWIFT_XCODE_WORKSPACE", "CellTunnel.xcworkspace", 1)
-  setenv("SWIFT_XCODE_GENERATOR", Toolchain.Generator.tuist.rawValue, 1)
-  setenv("SWIFT_XCODE_COVERAGE_CONFIGURATION", configuration, 1)
-  setenv("SWIFT_XCODE_PREBUILD_CMD", "swift Tools/cell-tunnel-dev.swift prebuild", 1)
-  let request = GatedBuild.Request(
-    entry: "cell-tunnel-dev build \(names)",
-    signing: GatedBuild.SigningOptions(localXcconfigPaths: ["Config/local.xcconfig"]),
-    hooks: GatedBuild.Hooks(
-      generate: decoupledGenerateHook
-    )
-  ) { receipt in
-    decoupledCompile(targets: targets, configuration: configuration, receipt: receipt)
-  }
-  let status = GatedBuild.run(request)
-  guard status == 0 else {
-    throw ToolError.failure(
-      "gated build failed for targets \(names) status \(status)")
-  }
-}
-
-/// Generate the Xcode project as the gate's generation hook, returning success so the
-/// gate can stop before discovery when generation fails. The WireGuard Go bridge is
-/// built per build phase (coverage matrix, receipt compile) rather than here, because
-/// `.build/vendor` does not survive from this hook to those phases.
-private func decoupledGenerateHook() -> Bool {
-  do {
-    try generateProject()
-    return true
-  } catch {
-    buildDispatchLogger.error(
-      "decoupled generate failed details=\(error.localizedDescription, privacy: .public)")
-    return false
-  }
-}
-
-/// The gate-authorized compile: build the celltunnelctl CLI, then the WireGuard Go
-/// bridge, then compile every scheme for every target with the minted receipt. The CLI
-/// build moved here from before `GatedBuild.run` so celltunnelctl compiles under the
-/// receipt (lock and gate) rather than ungated. The bridge is rebuilt here because
-/// `.build/vendor` does not survive from the gate's coverage phase, and WireGuardKitGo
-/// links `libwg-go.a` from it. Returns the first nonzero status.
-private func decoupledCompile(
-  targets: [BuildTarget], configuration: String, receipt: GateReceipt
-) -> Int32 {
-  do {
-    try buildCLI(receipt: receipt)
-    try buildWireGuardGoBridge()
-    for target in targets {
-      try buildTargets(target: target, configuration: configuration, receipt: receipt)
-    }
-    return 0
-  } catch {
-    buildDispatchLogger.error(
-      "decoupled compile failed details=\(error.localizedDescription, privacy: .public)")
-    return 1
-  }
-}
-
-/// Compile every scheme for a build target.
-func buildTargets(target: BuildTarget, configuration: String, receipt: GateReceipt?) throws {
-  // Code-signing identity, team, and style come from swift-mk, which exports an
-  // XCODE_XCCONFIG_FILE override that wins over Tuist's per-target
-  // CODE_SIGN_IDENTITY = - default, so no build here sets signing per scheme.
+private func buildTargets(target: BuildTarget, configuration: String) throws {
   switch target {
   case .daemon:
-    try buildMacAgent(configuration: configuration, receipt: receipt)
+    try buildMacAgent(configuration: configuration)
   case .mac:
-    try buildMacAgent(configuration: configuration, receipt: receipt)
-    try buildMacTunnelProvider(configuration: configuration, receipt: receipt)
+    try buildMacAgent(configuration: configuration)
+    try buildMacTunnelProvider(configuration: configuration)
   case .macCatalyst:
-    try buildMacCatalyst(configuration: configuration, receipt: receipt)
+    try buildMacCatalyst(configuration: configuration)
   case .iphoneSimulator:
-    try buildIPhoneSimulator(configuration: configuration, receipt: receipt)
+    try buildIPhoneSimulator(configuration: configuration)
   case .iphoneDevice:
-    try buildPhoneDevice(
-      configuration: configuration,
-      shouldGenerateProject: false,
-      receipt: receipt
-    )
+    try buildPhoneDevice(configuration: configuration)
   case .all:
-    try buildMacAgent(configuration: configuration, receipt: receipt)
-    try buildMacTunnelProvider(configuration: configuration, receipt: receipt)
-    try buildMacCatalyst(configuration: configuration, receipt: receipt)
-    try buildIPhoneSimulator(configuration: configuration, receipt: receipt)
-    try buildPhoneDevice(
-      configuration: configuration,
-      shouldGenerateProject: false,
-      receipt: receipt
-    )
+    try buildMacAgent(configuration: configuration)
+    try buildMacTunnelProvider(configuration: configuration)
+    try buildMacCatalyst(configuration: configuration)
+    try buildIPhoneSimulator(configuration: configuration)
+    try buildPhoneDevice(configuration: configuration)
   }
 }
 
@@ -168,13 +80,13 @@ private func runBuildPrologue() throws {
   try buildWireGuardGoBridge()
 }
 
-private func buildCLI(receipt: GateReceipt? = nil) throws {
-  try buildSwiftProduct("celltunnelctl", receipt: receipt)
+private func buildCLI() throws {
+  try buildSwiftProduct("celltunnelctl")
   try fileManager.createDirectory(at: productsDirectory, withIntermediateDirectories: true)
   try installSwiftExecutable(productName: "celltunnelctl", outputName: "celltunnelctl")
 }
 
-private func buildMacAgent(configuration: String, receipt: GateReceipt? = nil) throws {
+private func buildMacAgent(configuration: String) throws {
   buildDispatchLogger.notice(
     "building CellTunnelAgent scheme configuration=\(configuration, privacy: .public)"
   )
@@ -183,12 +95,11 @@ private func buildMacAgent(configuration: String, receipt: GateReceipt? = nil) t
     configuration: configuration,
     destination: "platform=macOS",
     platformName: macOSPlatformName,
-    xcodebuildOptions: try ["-allowProvisioningUpdates"] + appStoreConnectAuthArguments(),
-    receipt: receipt
+    provision: true
   )
 }
 
-private func buildMacTunnelProvider(configuration: String, receipt: GateReceipt? = nil) throws {
+private func buildMacTunnelProvider(configuration: String) throws {
   buildDispatchLogger.notice(
     "building CellTunnelTunnelProvider scheme configuration=\(configuration, privacy: .public)"
   )
@@ -197,19 +108,17 @@ private func buildMacTunnelProvider(configuration: String, receipt: GateReceipt?
     configuration: configuration,
     destination: "platform=macOS",
     platformName: macOSPlatformName,
-    xcodebuildOptions: try ["-allowProvisioningUpdates"] + appStoreConnectAuthArguments(),
-    receipt: receipt
+    provision: true
   )
 }
 
-private func buildIPhoneSimulator(configuration: String, receipt: GateReceipt? = nil) throws {
+private func buildIPhoneSimulator(configuration: String) throws {
   try buildScheme(
     scheme: "CellTunnelPhone",
     configuration: configuration,
     destination: ProcessInfo.processInfo.environment["IOS_SIMULATOR_DESTINATION"]
       ?? "generic/platform=iOS Simulator",
-    platformName: iOSSimulatorPlatformName,
-    receipt: receipt
+    platformName: iOSSimulatorPlatformName
   )
 }
 
@@ -219,7 +128,7 @@ private func buildIPhoneSimulator(configuration: String, receipt: GateReceipt? =
 // XPC rather than hosting a tunnel. The Catalyst entitlements require a
 // development certificate, so signing is supplied the way the iPhone device build
 // supplies it.
-private func buildMacCatalyst(configuration: String, receipt: GateReceipt? = nil) throws {
+private func buildMacCatalyst(configuration: String) throws {
   buildDispatchLogger.notice(
     "building CellTunnelPhone Mac Catalyst configuration=\(configuration, privacy: .public)"
   )
@@ -228,8 +137,7 @@ private func buildMacCatalyst(configuration: String, receipt: GateReceipt? = nil
     configuration: configuration,
     destination: "generic/platform=macOS,variant=Mac Catalyst",
     platformName: macCatalystPlatformName,
-    xcodebuildOptions: try ["-allowProvisioningUpdates"] + appStoreConnectAuthArguments(),
-    receipt: receipt
+    provision: true
   )
 }
 
@@ -294,7 +202,7 @@ private func printArtifactFingerprint(label: String, path: String) throws {
     buildDispatchLogger.error(
       """
       build artifact shasum failed label=\(label, privacy: .public) \
-      status=\(result.status, privacy: .public)
+      status=\(result.status, privacy: .public) output=\(result.output, privacy: .public)
       """
     )
   }

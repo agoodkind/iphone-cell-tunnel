@@ -33,8 +33,6 @@ func runCleanReinstall(_ command: String) throws {
   stopRunningAgentBestEffort()
 
   printToolOutput("clean-reinstall: building Mac agent and iPhone app")
-  // Build both under one call so a decoupled clean-reinstall runs a single
-  // GatedBuild.run that authorizes the Mac and iPhone compiles together.
   try buildProjects(targets: [.mac, .iphoneDevice], configuration: configuration)
 
   printToolOutput("clean-reinstall: installing and launching the agent")

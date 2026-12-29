@@ -14,6 +14,16 @@ import Testing
 // MARK: - BuildArtifactPathTests
 
 struct BuildArtifactPathTests {
+  @Test func artifactPathDoesNotIncludeGitDiagnostics() throws {
+    let result = try capture(
+      "git", ["rev-parse", "--show-toplevel"],
+      environment: ["GIT_TRACE": "1"], echoOutput: false, streamErrors: true)
+    try #require(result.status == 0, "git exited \(result.status). \(result.output)")
+    let root = URL(filePath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    #expect(result.output.trimmingCharacters(in: .newlines) == root.path)
+  }
+
   @Test func developerIDBuildReportsTheEmbeddedSystemExtension() {
     let paths = macBuildArtifactPaths(configuration: "Release", developerID: true)
     let contents = productsDirectory.appendingPathComponent("Release/CellTunnelAgent.app/Contents")

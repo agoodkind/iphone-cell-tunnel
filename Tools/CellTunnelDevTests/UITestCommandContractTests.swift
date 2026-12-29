@@ -8,6 +8,7 @@
 
 import Foundation
 import Testing
+
 @testable import CellTunnelDev
 
 // MARK: - UITestCommandContractTests
@@ -26,19 +27,15 @@ struct UITestCommandContractTests {
 
   // MARK: - Command
 
-  @Test func developmentToolExposesCrossPlatformUITestCommand() throws {
-    let main = try sourceFile(at: "Tools/CellTunnelDev/main.swift")
-    let command = try sourceFile(at: "Tools/CellTunnelDev/UITestActions.swift")
-
-    #expect(main.contains("case \"ui-test\":"))
-    #expect(command.contains("enum UITestTarget"))
-    #expect(command.contains("case iphoneSimulator = \"iphone-simulator\""))
-    #expect(command.contains("case macCatalyst = \"mac-catalyst\""))
-    #expect(command.contains("selectedPhoneSimulatorIdentifier()"))
-    #expect(command.contains("bootPhoneSimulator(identifier: simulatorIdentifier)"))
-    #expect(command.contains("uiTestSimulatorDestination(identifier: simulatorIdentifier)"))
-    #expect(command.contains("generator: .xcodegen"))
-    #expect(command.contains("project: \"CellTunnel.xcodeproj\""))
+  @Test func runsOnlyThePhoneUITestsForTheSelectedDestination() {
+    let destination = "platform=macOS,variant=Mac Catalyst"
+    let arguments = uiTestArguments(destination: destination)
+    #expect(
+      arguments.starts(with: [
+        "toolchain", "test", "--generator=xcodegen", "--project", "CellTunnel.xcodeproj",
+      ]))
+    #expect(arguments.contains(destination))
+    #expect(arguments.suffix(2) == ["--", "-only-testing:CellTunnelPhoneUITests"])
   }
 
   @Test func simulatorUITestDestinationUsesTheResolvedUDID() {

@@ -8,7 +8,6 @@
 
 import CryptoKit
 import Foundation
-import SwiftMkCore
 import Testing
 
 @testable import CellTunnelDev
@@ -27,7 +26,7 @@ struct WireGuardPatchTests {
   }
 
   private func runGit(_ arguments: [String], in directory: URL) throws -> String {
-    let result = Shell.run(
+    let result = try capture(
       "git",
       ["-C", directory.path] + arguments,
       environment: [
@@ -37,10 +36,12 @@ struct WireGuardPatchTests {
         "GIT_COMMITTER_EMAIL": "test@example.com",
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
-      ]
+      ],
+      echoOutput: false,
+      streamErrors: true
     )
-    try #require(result.status == 0, "git failed: \(result.stderr)")
-    return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    try #require(result.status == 0, "git exited \(result.status). \(result.output)")
+    return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private func removeTemporaryDirectory(_ directory: URL) {

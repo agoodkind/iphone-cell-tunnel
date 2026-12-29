@@ -8,7 +8,6 @@
 
 import CellTunnelLog
 import Foundation
-import SwiftMkCore
 
 private let uiTestLogger = CellTunnelLog.logger(category: .build)
 
@@ -45,25 +44,20 @@ func runUITests(arguments: [String]) throws {
   }
 
   try generateProject()
-  SigningBuildConfig.applyEnvironmentOverride(localXcconfigPaths: ["Config/local.xcconfig"])
   let destination = try uiTestDestination(for: target)
   uiTestLogger.notice(
     "running UI tests target=\(target.rawValue, privacy: .public) destination=\(destination, privacy: .public)"
   )
-  let request = Toolchain.Request(
-    generator: .xcodegen,
-    scheme: "CellTunnelPhone",
-    configuration: "Debug",
-    project: "CellTunnel.xcodeproj",
-    destination: destination,
-    derivedDataPath: derivedDataDirectory.path,
-    extraSettings: [
-      "SYMROOT": productsDirectory.path,
-      "OBJROOT": buildDirectory.appendingPathComponent("Intermediates.noindex").path,
-    ],
-    extraArguments: ["-only-testing:CellTunnelPhoneUITests"] + xcodeBuildCacheArguments(.enabled)
-  )
-  guard Toolchain.test(request) == 0 else {
-    throw ToolError.failure("toolchain UI test failed for target \(target.rawValue)")
-  }
+  try run(swiftMk, uiTestArguments(destination: destination))
+}
+
+func uiTestArguments(destination: String) -> [String] {
+  [
+    "toolchain", "test", "--generator=xcodegen", "--project", "CellTunnel.xcodeproj",
+    "--scheme", "CellTunnelPhone", "--destination", destination,
+    "--derived-data-path", derivedDataDirectory.path,
+    "SYMROOT=\(productsDirectory.path)",
+    "OBJROOT=\(buildDirectory.appendingPathComponent("Intermediates.noindex").path)",
+    "--", "-only-testing:CellTunnelPhoneUITests",
+  ]
 }

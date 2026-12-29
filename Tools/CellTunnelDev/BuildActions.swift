@@ -9,7 +9,6 @@
 import CellTunnelLog
 import CryptoKit
 import Foundation
-import SwiftMkCore
 
 private let logger = CellTunnelLog.logger(category: .build)
 
@@ -17,62 +16,14 @@ func generateProject() throws {
   // Materialize the verified patched wireguard-apple tree before Tuist reads
   // Tuist/Package.swift or checks the workspace fingerprint.
   try WireGuardPatch.ensurePrepared()
-  // Render before the fingerprint check. The generated config carries the build
-  // identity, which changes with the commit and with the release tag rather than with
-  // any project input, so a project that needs no regeneration still needs a current
-  // config. The renderer writes only on change, so an unchanged identity costs nothing.
-  try renderGeneratedFiles()
   if try projectGenerationIsCurrent() {
     try WireGuardPatch.normalizeWorkspace()
     return
   }
-  guard Toolchain.installDependencies(.tuist) == 0 else {
-    throw ToolError.failure("toolchain install failed")
-  }
-  guard Toolchain.generate(.tuist) == 0 else {
-    throw ToolError.failure("tuist generate failed")
-  }
+  try run(swiftMk, ["toolchain", "install"])
+  try run(swiftMk, ["toolchain", "generate"])
   try WireGuardPatch.normalizeWorkspace()
   try recordProjectGenerationFingerprint()
-}
-
-/// Render the project-generation templates from the resolved xcconfig values. The render
-/// plans mirror the Makefile XCCONFIG_RENDER_PLANS: every `*.template` under each
-/// templates directory renders, with its `[[KEY]]` tokens substituted, to the
-/// same-named file minus `.template` under the output directory.
-private func renderGeneratedFiles() throws {
-  var values = XcconfigValues.read(paths: [
-    repoRoot.appendingPathComponent("Config/Constants.xcconfig").path,
-    repoRoot.appendingPathComponent("Config/local.xcconfig").path,
-  ])
-  for (key, value) in buildIdentityValues() {
-    values[key] = value
-  }
-  let renderPlans = [
-    ("Templates/Swift", "Sources/CellTunnelCore/Generated"),
-    ("Templates/Plists", "Generated/CellTunnelAgent"),
-  ]
-  var plans: [GeneratedFiles.Plan] = []
-  for (templatesDirectory, outputDirectory) in renderPlans {
-    let templatesURL = repoRoot.appendingPathComponent(templatesDirectory)
-    let entries = try fileManager.contentsOfDirectory(
-      at: templatesURL, includingPropertiesForKeys: nil)
-    for templateURL in entries where templateURL.pathExtension == "template" {
-      let outputName = templateURL.deletingPathExtension().lastPathComponent
-      let outputURL =
-        repoRoot
-        .appendingPathComponent(outputDirectory)
-        .appendingPathComponent(outputName)
-      plans.append(
-        GeneratedFiles.Plan(
-          templatePath: templateURL.path,
-          outputPath: outputURL.path,
-          values: values))
-    }
-  }
-  guard GeneratedFiles.render(plans) else {
-    throw ToolError.failure("in-process template render failed")
-  }
 }
 
 private let projectGenerationSources: [URL] = [
@@ -202,21 +153,18 @@ private func projectGenerationSourceFingerprint() throws -> String {
   return parts.joined(separator: "|")
 }
 
-func buildSwiftProduct(_ productName: String, receipt: GateReceipt? = nil) throws {
-  // Route the celltunnelctl compile through the engine SwiftPM chokepoint so it takes
-  // the per-worktree build lock and the engine's cache arguments.
-  let request = SwiftPM.Request(packagePath: repoRoot.path, product: productName)
-  let status = receipt.map { SwiftPM.build(request, receipt: $0) } ?? SwiftPM.build(request)
-  guard status == 0 else {
-    throw ToolError.failure("swift build --product \(productName) failed (status \(status))")
-  }
+// MARK: - Compilation
+
+func buildSwiftProduct(_ productName: String) throws {
+  try run(swiftMk, ["toolchain", "swiftpm", "build", "--product", productName])
 }
 
 func installSwiftExecutable(productName: String, outputName: String) throws {
-  // Resolve the package's built-products directory through the engine. `binPath` is a
-  // no-artifact query, so it needs no gate, but it still takes the build lock.
-  guard let binPath = SwiftPM.binPath(SwiftPM.Request(packagePath: repoRoot.path)) else {
-    throw ToolError.failure("resolving the SwiftPM bin path failed")
+  let result = try capture(
+    swiftMk, ["toolchain", "swiftpm", "bin-path"], echoOutput: false, streamErrors: true)
+  let binPath = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard result.status == 0, !binPath.isEmpty else {
+    throw ToolError.failure("swiftpm bin-path exited \(result.status). \(result.output)")
   }
   let source = URL(fileURLWithPath: binPath).appendingPathComponent(productName)
   let destination = productsDirectory.appendingPathComponent(outputName)
@@ -234,16 +182,8 @@ func buildScheme(
   destination: String,
   platformName: String,
   action: String = "build",
-  xcodebuildOptions: [String] = [],
-  buildSettings: [String: String] = [:],
-  receipt: GateReceipt? = nil
+  provision: Bool = false
 ) throws {
-  // swift-mk owns build-time signing. This dev tool builds through Toolchain
-  // without the make prelude, so apply the same XCODE_XCCONFIG_FILE override here.
-  // It is a no-op when the prelude already exported it, reads team/identity/style
-  // from the environment then Config/local.xcconfig, and sets no signing per target.
-  // Toolchain.build/analyze then sees the override already set and inherits it.
-  SigningBuildConfig.applyEnvironmentOverride(localXcconfigPaths: ["Config/local.xcconfig"])
   logger.notice(
     """
     toolchain scheme=\(scheme, privacy: .public) action=\(action, privacy: .public) \
@@ -256,78 +196,33 @@ func buildScheme(
   )
   try fileManager.createDirectory(
     at: configurationBuildDirectory, withIntermediateDirectories: true)
-  var settings = [
-    "SYMROOT": productsDirectory.path,
-    "OBJROOT": buildDirectory.appendingPathComponent("Intermediates.noindex").path,
+  var arguments = [
+    "toolchain", action, "--workspace", "CellTunnel.xcworkspace",
+    "--scheme", scheme, "--configuration", configuration, "--destination", destination,
+    "--derived-data-path", derivedDataDirectory.path,
+    "SYMROOT=\(productsDirectory.path)",
+    "OBJROOT=\(buildDirectory.appendingPathComponent("Intermediates.noindex").path)",
   ]
-  for (key, value) in buildSettings {
-    settings[key] = value
-  }
-  let request = Toolchain.Request(
-    generator: .tuist,
-    scheme: scheme,
-    configuration: configuration,
-    workspace: "CellTunnel.xcworkspace",
-    destination: destination,
-    derivedDataPath: derivedDataDirectory.path,
-    extraSettings: settings,
-    extraArguments: xcodebuildOptions + xcodeBuildCacheArguments(.enabled)
-  )
-  // GatedBuild.run supplies a receipt after lint passes. The compile command has no
-  // receipt because its caller runs lint.
-  let status: Int32
-  if action == "analyze" {
-    status = Toolchain.analyze(request)
-  } else if let receipt {
-    status = Toolchain.build(request, receipt: receipt)
+  let environment = ProcessInfo.processInfo.environment
+  if provision, environment["TUIST_DEVELOPER_ID_SIGNING"] != "1",
+    environment["TUIST_DISTRIBUTION_SIGNING"] != "1"
+  {
+    arguments.append("--allow-provisioning-updates")
+    try run(swiftMk, arguments, environment: provisioningEnvironment())
   } else {
-    status = Toolchain.build(request)
-  }
-  guard status == 0 else {
-    throw ToolError.failure("toolchain \(action) failed for scheme \(scheme)")
+    try run(swiftMk, arguments)
   }
 }
 
 func buildPhoneDevice(configuration: String) throws {
-  try buildPhoneDevice(
-    configuration: configuration,
-    shouldGenerateProject: true,
-    receipt: nil
-  )
-}
-
-// Signing follow-ups not implemented this pass, recorded so the next pass has the
-// recipe.
-// macOS Developer ID notarization: package CellTunnelAgent.app with ditto, run
-// xcrun notarytool submit --wait using the APPLE_NOTARY_* key, verify Accepted,
-// then xcrun stapler staple.
-// CI release: add .github/workflows/release.yml that builds with the App Store
-// Connect key, notarizes, and publishes, mirroring macos-fan-curve and reusing the
-// same secret names.
-func buildPhoneDevice(
-  configuration: String,
-  shouldGenerateProject: Bool,
-  receipt: GateReceipt? = nil
-) throws {
-  logger.notice(
-    "building phone device configuration=\(configuration, privacy: .public)")
-  if shouldGenerateProject {
-    try generateProject()
-  }
   try buildScheme(
     scheme: "CellTunnelPhone",
     configuration: configuration,
     destination: ProcessInfo.processInfo.environment["IOS_DEVICE_DESTINATION"]
       ?? "generic/platform=iOS",
     platformName: iOSDevicePlatformName,
-    xcodebuildOptions: try ["-allowProvisioningUpdates"] + appStoreConnectAuthArguments(),
-    receipt: receipt
+    provision: true
   )
-}
-
-func installPhoneDevice(configuration: String) throws {
-  try buildPhoneDevice(configuration: configuration)
-  try installBuiltPhoneDevice(configuration: configuration)
 }
 
 func installBuiltPhoneDevice(configuration: String) throws {
@@ -432,30 +327,12 @@ func selectedPhoneDeviceIdentifier() throws -> String {
   }
   return phone.identifier
 }
+
+// MARK: - Checks
+
 func testProject() throws {
-  // SwiftPM.test takes the build lock and applies the engine's cache arguments.
-  let status = SwiftPM.test(
-    SwiftPM.TestRequest(package: SwiftPM.Request(packagePath: repoRoot.path)))
-  guard status == 0 else {
-    throw ToolError.failure("swift test failed (status \(status))")
-  }
-}
-
-// Lint and format are delegated to SwiftMkCore, which is the library that
-// backs the `swift-mk lint` and `swift-mk fmt` CLI subcommands. SwiftMkCore
-// owns the tool-resolution, config-resolution, file-list, and exclude-path
-// policy. The PathContext is read from the current working directory.
-
-func lintProject() throws {
-  if !Lint.runLint(context: PathContext.current()) {
-    throw ToolError.failure("lint failed")
-  }
-}
-
-func formatProject() throws {
-  if !Lint.runFmt(context: PathContext.current()) {
-    throw ToolError.failure("fmt failed")
-  }
+  try run(swiftMk, ["toolchain", "swiftpm", "test"])
+  try run(swiftMk, ["toolchain", "swiftpm", "test", "--package-path", "Tools"])
 }
 
 func analyzeProject() throws {
@@ -464,7 +341,7 @@ func analyzeProject() throws {
   try generateProject()
   try xcodeAnalyze()
   try swiftLintAnalyze()
-  try run("periphery", ["scan", "--config", ".periphery.yml"])
+  try run("periphery", ["scan", "--config", ".make/periphery.yml"])
 }
 
 func xcodeAnalyze() throws {
@@ -497,29 +374,22 @@ func swiftLintAnalyze() throws {
   let analyzeDirectory = buildDirectory.appendingPathComponent("Analyze")
   try fileManager.createDirectory(at: analyzeDirectory, withIntermediateDirectories: true)
   let compilerLog = analyzeDirectory.appendingPathComponent("swiftlint-xcodebuild.log")
-  // Sign this compiler-log build the same way every other build path does, so the
-  // analyze build never silently falls back to ad-hoc.
-  SigningBuildConfig.applyEnvironmentOverride(localXcconfigPaths: ["Config/local.xcconfig"])
-  let request = Toolchain.Request(
-    generator: .tuist,
-    scheme: "CellTunnelAgent",
-    configuration: "Debug",
-    workspace: "CellTunnel.xcworkspace",
-    destination: "platform=macOS",
-    derivedDataPath: analyzeDirectory.appendingPathComponent("SwiftLintDerivedData").path,
-    extraArguments: xcodeBuildCacheArguments(.disabled)
+  try run(
+    swiftMk,
+    [
+      "toolchain", "build", "--scheme", "CellTunnelAgent", "--workspace", "CellTunnel.xcworkspace",
+      "--destination", "platform=macOS", "--clean", "--log-path", compilerLog.path,
+      "--derived-data-path", analyzeDirectory.appendingPathComponent("SwiftLintDerivedData").path,
+      "COMPILATION_CACHE_ENABLE_CACHING=NO",
+    ]
   )
-  let status = Toolchain.buildWritingLog(request, logPath: compilerLog.path, clean: true)
-  guard status == 0 else {
-    throw ToolError.failure("toolchain compiler-log build failed with status \(status)")
-  }
   try run(
     "swiftlint",
     [
       "analyze",
       "--strict",
       "--config",
-      ".swiftlint.yml",
+      ".make/swiftlint.yml",
       "--compiler-log-path",
       compilerLog.path,
     ]
@@ -541,10 +411,3 @@ func cleanProject() throws {
     try fileManager.removeItem(at: path)
   }
 }
-
-// Signature verification is owned by swift-mk: the `build` make target runs
-// `verify-signing settings` before the build and `verify-signing artifacts` after,
-// declared by the SWIFT_MK_VERIFY_* variables in the Makefile. Keeping it out of the
-// dev tool means the dead-code coverage build (which runs the dev tool with signing
-// disabled, outside the `build` target) is never signature-verified, so it no longer
-// aborts the gate.
