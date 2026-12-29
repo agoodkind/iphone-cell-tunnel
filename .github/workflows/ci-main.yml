@@ -1,0 +1,40 @@
+name: CI (main)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-main-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+  statuses: write
+  id-token: write
+
+jobs:
+  swift:
+    uses: agoodkind/swift-makefile/.github/workflows/_ci.yml@main
+    with:
+      force-hosted: true
+      release-dry-run: false
+      wait-for-downstack: false
+      fetch-depth: "0"
+      brew-packages: ccache go openssl@3
+      import-signing-cert: true
+      signing-identity-name: ${{ vars.APPLE_DEVELOPER_ID_IDENTITY }}
+      apple-team-id: ${{ vars.APPLE_TEAM_ID }}
+      setup-target: ci-provision
+      make-args: TUIST_DISTRIBUTION_SIGNING=1 CODE_SIGN_STYLE=Manual
+    secrets:
+      CAS_AUTH_TOKEN: ${{ secrets.CAS_AUTH_TOKEN }}
+      APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+      APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      LOCAL_POOL_CAPACITY_TOKEN: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
